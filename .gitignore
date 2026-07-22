@@ -1,0 +1,44 @@
+# Python cache and local environments
+__pycache__/
+*.py[cod]
+*.pyd
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+env/
+
+# Editors and local tooling
+.vscode/
+.idea/
+.agents/
+
+# Local models and generated outputs
+models/
+outputs/
+
+# Research inputs and evaluation data
+inputs/
+*.pdf
+*.xlsx
+*.xls
+*.docx
+
+# Private/internal documentation
+PROJECT_DOCUMENTATION.md
+CURRENT_PIPELINE_METHODOLOGY.md
+ERROR_AUDIT_V18.md
+OUTPUTS.md
+
+# Temporary rendering and audit files
+qa_methodology/
+render_temp/
+tmp_render/
+.zotero_*/
+tools/build_methodology_docx.py
+
+# Operating-system files
+.DS_Store
+Thumbs.db
+desktop.ini
