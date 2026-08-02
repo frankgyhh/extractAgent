@@ -1,13 +1,18 @@
 """Chunking, embeddings, Chroma, BM25, and result fusion."""
 
 from chemextract.rag.bm25 import BM25Index
+from chemextract.rag.chroma import ChromaDenseIndex
 from chemextract.rag.chunking import ChunkingConfig, DocumentChunker
+from chemextract.rag.embeddings import ChromaDefaultEmbeddingProvider, EmbeddingProvider
 from chemextract.rag.tokenization import normalize_chemical_text, tokenize_chemical_text
 
 __all__ = [
     "BM25Index",
+    "ChromaDefaultEmbeddingProvider",
+    "ChromaDenseIndex",
     "ChunkingConfig",
     "DocumentChunker",
+    "EmbeddingProvider",
     "normalize_chemical_text",
     "tokenize_chemical_text",
 ]
