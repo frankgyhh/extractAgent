@@ -1,6 +1,30 @@
 # Guerbet Catalyst Literature Information Extraction
 
+新 Agent 的 PDF 输入层说明见 [自适应 PDF 解析与 OCR](docs/PDF_INGESTION.md)。
+
+项目的代码分层、服务边界、质量门禁和部署完成标准见
+[工程规范与系统边界](docs/ENGINEERING_STANDARDS.md)。
+
 本项目是一个本地运行的科学文献 PDF 信息抽取系统，用于从 Guerbet 反应及相关催化文献的文本和表格中提取催化剂、反应条件与性能数据。
+
+> 当前仓库正在从固定字段抽取流水线演进为 **ChemExtract Agent——多模态化学文献 Agentic RAG 系统**。现有 `src` 流水线作为可回归的规则/SciBERT基线保留，新系统采用独立 `chemextract` 包逐步实现，避免破坏已有能力。
+
+- [目标架构与系统边界](docs/ARCHITECTURE.md)
+- [分阶段开发计划与验收标准](docs/DEVELOPMENT_PLAN.md)
+- [Pydantic字段、证据与任务协议](docs/SCHEMA_CONTRACTS.md)
+
+## 新Agent开发环境
+
+新 `chemextract` 包使用uv管理的独立Python 3.11环境，不依赖旧Conda环境：
+
+```powershell
+uv python install 3.11
+uv sync
+uv run python -m unittest discover -s tests -v
+```
+
+`.python-version`固定解释器版本，`uv.lock`锁定完整依赖，`.venv`只保存在本机。
+下方Conda说明仅用于运行原有 `src` 基线流水线。
 
 系统同时运行两条文本路线：
 

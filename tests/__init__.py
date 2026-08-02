@@ -1,0 +1,1 @@
+"""ChemExtract automated tests."""

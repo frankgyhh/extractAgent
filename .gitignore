@@ -5,9 +5,16 @@ __pycache__/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+.uv-cache/
+*.egg-info/
+.coverage
+htmlcov/
 .venv/
 venv/
 env/
+.env
+.env.*
+!.env.example
 
 # Editors and local tooling
 .vscode/
@@ -17,6 +24,10 @@ env/
 # Local models and generated outputs
 models/
 outputs/
+data/
+*.db
+*.sqlite
+*.sqlite3
 
 # Research inputs and evaluation data
 inputs/
@@ -35,6 +46,7 @@ OUTPUTS.md
 qa_methodology/
 render_temp/
 tmp_render/
+tmp/
 .zotero_*/
 tools/build_methodology_docx.py
 

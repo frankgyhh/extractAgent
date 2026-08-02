@@ -1,0 +1,32 @@
+name: quality-gates
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install uv
+        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          version: "0.12.1"
+          enable-cache: true
+      - name: Install Python
+        run: uv python install
+      - name: Sync locked dependencies
+        run: uv sync --locked --group dev
+      - name: Check formatting
+        run: uv run ruff format --check chemextract tests
+      - name: Lint
+        run: uv run ruff check chemextract tests
+      - name: Type check
+        run: uv run mypy chemextract
+      - name: Unit tests and coverage
+        run: uv run pytest --cov=chemextract --cov-report=term-missing

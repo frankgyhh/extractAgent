@@ -1,0 +1,43 @@
+"""Environment-backed application settings."""
+
+from pathlib import Path
+
+from pydantic import Field, SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Configuration shared by local execution and Docker services."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=False,
+    )
+
+    environment: str = Field(default="development", validation_alias="CHEMEXTRACT_ENV")
+    log_level: str = Field(default="INFO", validation_alias="CHEMEXTRACT_LOG_LEVEL")
+    data_dir: Path = Field(default=Path("data"), validation_alias="CHEMEXTRACT_DATA_DIR")
+
+    deepseek_api_key: SecretStr | None = Field(default=None, validation_alias="DEEPSEEK_API_KEY")
+    deepseek_base_url: str | None = Field(default=None, validation_alias="DEEPSEEK_BASE_URL")
+    deepseek_model: str | None = Field(default=None, validation_alias="DEEPSEEK_MODEL")
+
+    mcp_server_url: str = Field(
+        default="http://mcp-server:8001/mcp",
+        validation_alias="MCP_SERVER_URL",
+    )
+    chroma_host: str = Field(default="chroma", validation_alias="CHROMA_HOST")
+    chroma_port: int = Field(default=8000, validation_alias="CHROMA_PORT", ge=1, le=65535)
+    redis_url: str = Field(default="redis://redis:6379/0", validation_alias="REDIS_URL")
+
+    mysql_host: str = Field(default="mysql", validation_alias="MYSQL_HOST")
+    mysql_port: int = Field(default=3306, validation_alias="MYSQL_PORT", ge=1, le=65535)
+    mysql_database: str = Field(default="chemextract", validation_alias="MYSQL_DATABASE")
+    mysql_user: str = Field(default="chemextract", validation_alias="MYSQL_USER")
+    mysql_password: SecretStr | None = Field(default=None, validation_alias="MYSQL_PASSWORD")
+    mysql_root_password: SecretStr | None = Field(
+        default=None,
+        validation_alias="MYSQL_ROOT_PASSWORD",
+    )

@@ -1,0 +1,26 @@
+"""Application-level exceptions.
+
+External libraries raise many unrelated exception types. These small domain
+exceptions give the API and workflow layers a stable error vocabulary without
+hiding the original exception, which should be preserved as ``__cause__``.
+"""
+
+
+class ChemExtractError(Exception):
+    """Base class for expected ChemExtract failures."""
+
+
+class ConfigurationError(ChemExtractError):
+    """Raised when required application configuration is invalid or missing."""
+
+
+class DocumentProcessingError(ChemExtractError):
+    """Raised when a document cannot be parsed or normalized."""
+
+
+class RetrievalError(ChemExtractError):
+    """Raised when indexing or evidence retrieval fails."""
+
+
+class AgentExecutionError(ChemExtractError):
+    """Raised when an Agent workflow cannot reach a valid terminal state."""

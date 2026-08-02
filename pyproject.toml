@@ -1,0 +1,90 @@
+[build-system]
+requires = ["setuptools>=75", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "chemextract-agent"
+version = "0.1.0"
+description = "Multimodal chemistry literature Agentic RAG system"
+readme = "README.md"
+requires-python = ">=3.11,<3.12"
+dependencies = [
+    "camelot-py>=1.0,<3",
+    "numpy>=2.0,<3",
+    "pdfplumber>=0.11,<0.12",
+    "pillow>=11,<13",
+    "pypdf>=6,<7",
+    "pypdfium2>=4.30,<6",
+    "pydantic==2.13.4",
+    "pydantic-settings==2.14.2",
+]
+
+[project.optional-dependencies]
+ocr = [
+    "paddleocr>=3.3,<4",
+    "paddlepaddle==3.2.0",
+]
+
+[project.scripts]
+chemextract-parse = "chemextract.document.cli:main"
+
+[dependency-groups]
+dev = [
+    "mypy>=1.15,<2",
+    "pytest>=8,<10",
+    "pytest-cov>=6,<8",
+    "ruff>=0.12,<1",
+]
+
+[tool.uv.sources]
+paddlepaddle = { index = "paddle-cpu" }
+
+[[tool.uv.index]]
+name = "paddle-cpu"
+url = "https://www.paddlepaddle.org.cn/packages/stable/cpu/"
+explicit = true
+
+[tool.setuptools.packages.find]
+include = ["chemextract*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra -p no:cacheprovider"
+
+[tool.coverage.run]
+branch = true
+source = ["chemextract"]
+
+[tool.coverage.report]
+fail_under = 70
+show_missing = true
+skip_covered = true
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+extend-exclude = ["src"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+
+[tool.mypy]
+python_version = "3.11"
+files = ["chemextract"]
+strict = true
+warn_unreachable = true
+exclude = ["^src/"]
+
+[[tool.mypy.overrides]]
+module = [
+    "camelot.*",
+    "paddleocr.*",
+    "pdfplumber.*",
+    "PIL.*",
+    "pypdfium2.*",
+]
+ignore_missing_imports = true
