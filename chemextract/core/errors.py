@@ -22,5 +22,9 @@ class RetrievalError(ChemExtractError):
     """Raised when indexing or evidence retrieval fails."""
 
 
+class IndexVersionMismatchError(RetrievalError):
+    """Raised when a task reads an index built from a different document version."""
+
+
 class AgentExecutionError(ChemExtractError):
     """Raised when an Agent workflow cannot reach a valid terminal state."""

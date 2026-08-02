@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import re
 from pathlib import Path
 from typing import Any
 
@@ -68,6 +69,18 @@ def extract_camelot_table_blocks(
             # A journal's two-column prose is a common Stream false positive.
             # Real two-column tables normally contain short labels or values.
             if column_count <= 2 and average_cell_length > 40.0:
+                continue
+            caption_row = next(
+                (
+                    index
+                    for index, row in enumerate(nonempty_rows)
+                    if re.search(r"\btable\s*\d+\b", " | ".join(row), re.IGNORECASE)
+                ),
+                None,
+            )
+            has_leading_caption = caption_row is not None and caption_row <= 2
+            has_wide_numeric_shape = column_count >= 6 and average_cell_length <= 40.0
+            if not has_leading_caption and not has_wide_numeric_shape:
                 continue
             table_signature = (page_number, " ".join(table_text.lower().split()))
             if table_signature in seen_tables:
