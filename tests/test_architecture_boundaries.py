@@ -39,6 +39,17 @@ LAYER_FORBIDDEN_IMPORTS: dict[str, tuple[str, ...]] = {
         "chemextract.rag",
         "chemextract.services",
     ),
+    "runtime": (
+        "chemextract.agent",
+        "chemextract.api",
+        "chemextract.database",
+        "chemextract.document",
+        "chemextract.legacy",
+        "chemextract.llm",
+        "chemextract.mcp_server",
+        "chemextract.rag",
+        "chemextract.services",
+    ),
 }
 
 

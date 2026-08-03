@@ -37,6 +37,31 @@ class Settings(BaseSettings):
     chroma_host: str = Field(default="chroma", validation_alias="CHROMA_HOST")
     chroma_port: int = Field(default=8000, validation_alias="CHROMA_PORT", ge=1, le=65535)
     redis_url: str = Field(default="redis://redis:6379/0", validation_alias="REDIS_URL")
+    redis_task_ttl_seconds: int = Field(
+        default=604800,
+        validation_alias="REDIS_TASK_TTL_SECONDS",
+        ge=60,
+    )
+    redis_cache_ttl_seconds: int = Field(
+        default=900,
+        validation_alias="REDIS_CACHE_TTL_SECONDS",
+        ge=1,
+    )
+    redis_lock_ttl_seconds: int = Field(
+        default=1800,
+        validation_alias="REDIS_LOCK_TTL_SECONDS",
+        ge=5,
+    )
+    redis_stream_maxlen: int = Field(
+        default=10000,
+        validation_alias="REDIS_STREAM_MAXLEN",
+        ge=100,
+    )
+    redis_max_connections: int = Field(
+        default=20,
+        validation_alias="REDIS_MAX_CONNECTIONS",
+        ge=1,
+    )
 
     mysql_host: str = Field(default="mysql", validation_alias="MYSQL_HOST")
     mysql_port: int = Field(default=3306, validation_alias="MYSQL_PORT", ge=1, le=65535)

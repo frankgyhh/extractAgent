@@ -1,4 +1,4 @@
-"""MySQL persistence and Redis runtime-state adapters."""
+"""MySQL durable persistence boundary."""
 
 from chemextract.database.contracts import PaperManifest
 from chemextract.database.models import Base
