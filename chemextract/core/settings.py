@@ -21,8 +21,14 @@ class Settings(BaseSettings):
     data_dir: Path = Field(default=Path("data"), validation_alias="CHEMEXTRACT_DATA_DIR")
 
     deepseek_api_key: SecretStr | None = Field(default=None, validation_alias="DEEPSEEK_API_KEY")
-    deepseek_base_url: str | None = Field(default=None, validation_alias="DEEPSEEK_BASE_URL")
-    deepseek_model: str | None = Field(default=None, validation_alias="DEEPSEEK_MODEL")
+    deepseek_base_url: str = Field(
+        default="https://api.deepseek.com",
+        validation_alias="DEEPSEEK_BASE_URL",
+    )
+    deepseek_model: str = Field(
+        default="deepseek-v4-flash",
+        validation_alias="DEEPSEEK_MODEL",
+    )
 
     mcp_server_url: str = Field(
         default="http://mcp-server:8001/mcp",

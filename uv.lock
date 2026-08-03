@@ -291,6 +291,7 @@ source = { editable = "." }
 dependencies = [
     { name = "camelot-py" },
     { name = "chromadb" },
+    { name = "httpx" },
     { name = "numpy" },
     { name = "pdfplumber" },
     { name = "pillow" },
@@ -318,6 +319,7 @@ dev = [
 requires-dist = [
     { name = "camelot-py", specifier = ">=1.0,<3" },
     { name = "chromadb", specifier = "==1.5.9" },
+    { name = "httpx", specifier = ">=0.28,<1" },
     { name = "numpy", specifier = ">=2.0,<3" },
     { name = "paddleocr", marker = "extra == 'ocr'", specifier = ">=3.3,<4" },
     { name = "paddlepaddle", marker = "extra == 'ocr'", specifier = "==3.2.0", index = "https://www.paddlepaddle.org.cn/packages/stable/cpu/" },
