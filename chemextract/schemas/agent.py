@@ -23,12 +23,14 @@ class AgentState(StrictSchema):
     task: ExtractionTask
     plan: TaskPlan | None = None
     status: TaskStatus = TaskStatus.QUEUED
+    index_version: str | None = Field(default=None, min_length=1)
     current_field: FieldName | None = None
     retrieved_evidence: list[Evidence] = Field(default_factory=list)
     extracted_fields: list[ExtractedField] = Field(default_factory=list)
     visited_chunk_ids: list[str] = Field(default_factory=list)
     tool_call_count: int = Field(default=0, ge=0)
     retrieval_round: int = Field(default=0, ge=0)
+    stop_reason: str | None = None
     error: str | None = None
     trace: list[AgentTraceEvent] = Field(default_factory=list)
 

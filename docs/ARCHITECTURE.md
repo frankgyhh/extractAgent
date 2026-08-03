@@ -285,3 +285,6 @@ DeepSeek作为外部API，由本地环境变量提供密钥。`.env`、论文原
 - Agent工具调用、查询改写、重试和停止原因写入结构化日志。
 - 离线评测只使用人工标注的未见论文，不在无Gold Standard时宣称Recall或F1。
 - 每个开发阶段结束时更新文档和验收记录。
+
+LangGraph/ReAct 的已实现节点、模型与 MCP 权限边界、停止预算和在线验收结果见
+[`AGENT_WORKFLOW.md`](AGENT_WORKFLOW.md)。
