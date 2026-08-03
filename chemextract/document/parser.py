@@ -13,16 +13,17 @@ from chemextract.document.native import (
     extract_native_table_blocks,
     extract_native_text_block,
     image_coverage,
-    stable_block_id,
 )
-from chemextract.document.ocr import OcrEngine, OcrUnavailableError
+from chemextract.document.ocr import (
+    OcrEngine,
+    OcrUnavailableError,
+    extract_ocr_blocks_from_document,
+)
 from chemextract.document.tables import extract_camelot_table_blocks
 from chemextract.schemas import (
-    BoundingBox,
     DocumentBlock,
     PageContentType,
     ParsedDocument,
-    SourceType,
 )
 
 
@@ -101,10 +102,12 @@ class AdaptivePdfParser:
                                 )
                         else:
                             blocks.extend(
-                                self._extract_ocr_blocks(
+                                extract_ocr_blocks_from_document(
                                     pdfium_document,
-                                    page_number,
-                                    resolved_paper_id,
+                                    page_number=page_number,
+                                    paper_id=resolved_paper_id,
+                                    engine=self._ocr_engine,
+                                    render_dpi=self._config.render_dpi,
                                 )
                             )
                             report.ocr_applied = True
@@ -134,49 +137,3 @@ class AdaptivePdfParser:
             blocks=blocks,
             warnings=document_warnings,
         )
-
-    def _extract_ocr_blocks(
-        self,
-        document: pdfium.PdfDocument,
-        page_number: int,
-        paper_id: str,
-    ) -> list[DocumentBlock]:
-        if self._ocr_engine is None:
-            raise OcrUnavailableError("OCR engine is not configured")
-
-        scale = self._config.render_dpi / 72.0
-        page = document[page_number - 1]
-        try:
-            image = page.render(scale=scale).to_pil()
-        finally:
-            page.close()
-
-        blocks: list[DocumentBlock] = []
-        for ordinal, line in enumerate(self._ocr_engine.recognize(image), start=1):
-            bbox = None
-            if line.bbox is not None:
-                bbox = BoundingBox(
-                    x0=line.bbox.x0 / scale,
-                    top=line.bbox.top / scale,
-                    x1=line.bbox.x1 / scale,
-                    bottom=line.bbox.bottom / scale,
-                )
-            blocks.append(
-                DocumentBlock(
-                    block_id=stable_block_id(
-                        paper_id,
-                        page_number,
-                        SourceType.OCR_TEXT,
-                        ordinal,
-                        line.text,
-                    ),
-                    paper_id=paper_id,
-                    page=page_number,
-                    source_type=SourceType.OCR_TEXT,
-                    text=line.text,
-                    parser=self._ocr_engine.name,
-                    bbox=bbox,
-                    ocr_confidence=line.confidence,
-                )
-            )
-        return blocks

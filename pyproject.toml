@@ -19,6 +19,7 @@ dependencies = [
     "pydantic-settings==2.14.2",
     "chromadb==1.5.9",
     "httpx>=0.28,<1",
+    "mcp==1.28.1",
 ]
 
 [project.optional-dependencies]
@@ -29,6 +30,7 @@ ocr = [
 
 [project.scripts]
 chemextract-parse = "chemextract.document.cli:main"
+chemextract-mcp = "chemextract.mcp_server.main:main"
 
 [dependency-groups]
 dev = [

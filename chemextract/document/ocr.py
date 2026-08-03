@@ -4,9 +4,14 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+from pathlib import Path
+from threading import RLock
 from typing import Any, Protocol
 
-from chemextract.schemas import BoundingBox
+import pypdfium2 as pdfium
+
+from chemextract.document.native import stable_block_id
+from chemextract.schemas import BoundingBox, DocumentBlock, SourceType
 
 
 class OcrUnavailableError(RuntimeError):
@@ -89,3 +94,117 @@ class PaddleOcrEngine:
                     bbox = BoundingBox(x0=x0, top=top, x1=x1, bottom=bottom)
                 lines.append(OcrLine(text=clean_text, confidence=confidence, bbox=bbox))
         return lines
+
+
+def extract_ocr_blocks_from_document(
+    document: pdfium.PdfDocument,
+    *,
+    page_number: int,
+    paper_id: str,
+    engine: OcrEngine,
+    render_dpi: int,
+) -> list[DocumentBlock]:
+    """Render and recognize one page from an already-open PDFium document."""
+
+    if not 1 <= page_number <= len(document):
+        raise ValueError(f"Page {page_number} is outside the PDF")
+    if render_dpi < 72:
+        raise ValueError("render_dpi must be at least 72")
+    scale = render_dpi / 72.0
+    page = document[page_number - 1]
+    try:
+        image = page.render(scale=scale).to_pil()
+    finally:
+        page.close()
+
+    blocks: list[DocumentBlock] = []
+    for ordinal, line in enumerate(engine.recognize(image), start=1):
+        bbox = None
+        if line.bbox is not None:
+            bbox = BoundingBox(
+                x0=line.bbox.x0 / scale,
+                top=line.bbox.top / scale,
+                x1=line.bbox.x1 / scale,
+                bottom=line.bbox.bottom / scale,
+            )
+        blocks.append(
+            DocumentBlock(
+                block_id=stable_block_id(
+                    paper_id,
+                    page_number,
+                    SourceType.OCR_TEXT,
+                    ordinal,
+                    line.text,
+                ),
+                paper_id=paper_id,
+                page=page_number,
+                source_type=SourceType.OCR_TEXT,
+                text=line.text,
+                parser=engine.name,
+                bbox=bbox,
+                ocr_confidence=line.confidence,
+            )
+        )
+    return blocks
+
+
+class PdfPageOcrProcessor:
+    """Open a source PDF and perform bounded OCR on one requested page."""
+
+    def __init__(self, engine: OcrEngine, *, render_dpi: int = 200) -> None:
+        if render_dpi < 72:
+            raise ValueError("render_dpi must be at least 72")
+        self._engine = engine
+        self._render_dpi = render_dpi
+
+    def process_page(
+        self,
+        *,
+        source_path: str,
+        paper_id: str,
+        page: int,
+    ) -> list[DocumentBlock]:
+        path = Path(source_path).resolve()
+        if not path.is_file() or path.suffix.lower() != ".pdf":
+            raise FileNotFoundError(f"PDF does not exist: {path}")
+        document = pdfium.PdfDocument(str(path))
+        try:
+            return extract_ocr_blocks_from_document(
+                document,
+                page_number=page,
+                paper_id=paper_id,
+                engine=self._engine,
+                render_dpi=self._render_dpi,
+            )
+        finally:
+            document.close()
+
+
+class LazyPaddlePageOcrProcessor:
+    """Initialize PaddleOCR only when the Agent explicitly calls ``ocr_page``."""
+
+    def __init__(self, *, language: str = "en", device: str = "cpu", render_dpi: int = 200) -> None:
+        self._language = language
+        self._device = device
+        self._render_dpi = render_dpi
+        self._processor: PdfPageOcrProcessor | None = None
+        self._lock = RLock()
+
+    def process_page(
+        self,
+        *,
+        source_path: str,
+        paper_id: str,
+        page: int,
+    ) -> list[DocumentBlock]:
+        with self._lock:
+            if self._processor is None:
+                self._processor = PdfPageOcrProcessor(
+                    PaddleOcrEngine(language=self._language, device=self._device),
+                    render_dpi=self._render_dpi,
+                )
+            return self._processor.process_page(
+                source_path=source_path,
+                paper_id=paper_id,
+                page=page,
+            )
