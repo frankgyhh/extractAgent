@@ -39,6 +39,7 @@ ocr = [
 [project.scripts]
 chemextract-parse = "chemextract.document.cli:main"
 chemextract-mcp = "chemextract.mcp_server.main:main"
+chemextract-worker = "chemextract.worker.main:main"
 
 [dependency-groups]
 dev = [

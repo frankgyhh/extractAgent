@@ -5,6 +5,12 @@ from __future__ import annotations
 from pathlib import Path
 
 from chemextract.core import ProjectPaths, Settings
+from chemextract.database import (
+    SqlAlchemyRepository,
+    build_mysql_url,
+    create_database_engine,
+    create_session_factory,
+)
 from chemextract.document import LazyPaddlePageOcrProcessor
 from chemextract.mcp_server.server import create_mcp_server
 from chemextract.rag import (
@@ -14,7 +20,7 @@ from chemextract.rag import (
     ChunkContextCatalog,
     HybridRetriever,
 )
-from chemextract.services import InMemoryChemExtractTools
+from chemextract.services import InMemoryChemExtractTools, PersistentChemExtractTools
 
 
 def build_local_backend(settings: Settings | None = None) -> InMemoryChemExtractTools:
@@ -39,8 +45,23 @@ def build_local_backend(settings: Settings | None = None) -> InMemoryChemExtract
     )
 
 
+def build_persistent_backend(
+    settings: Settings | None = None,
+) -> PersistentChemExtractTools:
+    """Build the independent MCP backend over shared MySQL and Chroma state."""
+
+    resolved = settings or Settings()
+    repository = SqlAlchemyRepository(
+        create_session_factory(create_database_engine(build_mysql_url(resolved)))
+    )
+    return PersistentChemExtractTools(
+        repository=repository,
+        backend=build_local_backend(resolved),
+    )
+
+
 def main() -> None:
-    server = create_mcp_server(build_local_backend())
+    server = create_mcp_server(build_persistent_backend())
     server.run(transport="streamable-http")
 
 

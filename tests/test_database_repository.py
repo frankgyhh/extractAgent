@@ -19,6 +19,7 @@ from chemextract.core.errors import PersistenceError
 from chemextract.database import (
     Base,
     PaperManifest,
+    PaperUpload,
     SqlAlchemyRepository,
     create_database_engine,
     create_session_factory,
@@ -46,7 +47,7 @@ def manifest(*, paper_id: str = "paper-1", file_sha256: str = "a" * 64) -> Paper
     return PaperManifest(
         paper_id=paper_id,
         file_name=f"{paper_id}.pdf",
-        source_path=f"inputs/{paper_id}.pdf",
+        source_path=f"inputs/dev/{paper_id}.pdf",
         file_sha256=file_sha256,
         page_count=2,
         parse_status="completed",
@@ -91,6 +92,15 @@ def record(chunk_id: str, *, evidence_chunk_id: str | None = None) -> Experiment
     )
 
 
+def upload(*, paper_id: str = "paper-1", file_sha256: str = "a" * 64) -> PaperUpload:
+    return PaperUpload(
+        paper_id=paper_id,
+        file_name=f"{paper_id}.pdf",
+        source_path=f"inputs/dev/{paper_id}.pdf",
+        file_sha256=file_sha256,
+    )
+
+
 async def repository_fixture() -> tuple[SqlAlchemyRepository, AsyncEngine]:
     engine = create_database_engine("sqlite+aiosqlite:///:memory:", pool_pre_ping=False)
 
@@ -110,10 +120,15 @@ def test_repository_round_trip_and_idempotent_task_creation() -> None:
         repository, engine = await repository_fixture()
         chunks = DocumentChunker().chunk(make_document().blocks)
         text_chunk = next(chunk for chunk in chunks if chunk.source_type == SourceType.TEXT)
-        await repository.upsert_document(manifest(), chunks)
+        document = make_document()
+        await repository.upsert_document(manifest(), chunks, document)
         assert (
             await repository.get_document_chunks(paper_id="paper-1", index_version="v1") == chunks
         )
+        persisted = await repository.get_persisted_document("paper-1")
+        assert persisted is not None
+        assert persisted.document == document
+        assert persisted.manifest == manifest()
 
         created = await repository.create_task(task())
         repeated = await repository.create_task(task())
@@ -156,11 +171,25 @@ def test_repository_round_trip_and_idempotent_task_creation() -> None:
     asyncio.run(scenario())
 
 
+def test_uploaded_paper_can_receive_a_task_before_parsing() -> None:
+    async def scenario() -> None:
+        repository, engine = await repository_fixture()
+        assert await repository.register_paper_upload(upload()) is True
+        assert await repository.register_paper_upload(upload()) is False
+        assert await repository.get_paper_upload("paper-1") == upload()
+        assert await repository.get_persisted_document("paper-1") is None
+        assert await repository.create_task(task()) is True
+        assert await repository.get_task("task-1") == task()
+        await engine.dispose()
+
+    asyncio.run(scenario())
+
+
 def test_hash_collision_and_conflicting_task_identity_are_rejected() -> None:
     async def scenario() -> None:
         repository, engine = await repository_fixture()
         chunks = DocumentChunker().chunk(make_document().blocks)
-        await repository.upsert_document(manifest(), chunks)
+        await repository.upsert_document(manifest(), chunks, make_document())
         await repository.create_task(task())
 
         foreign_chunks = [
@@ -176,6 +205,7 @@ def test_hash_collision_and_conflicting_task_identity_are_rejected() -> None:
             await repository.upsert_document(
                 manifest(paper_id="paper-2", file_sha256="a" * 64),
                 foreign_chunks,
+                make_document().model_copy(update={"paper_id": "paper-2"}),
             )
         except PersistenceError:
             pass
@@ -200,7 +230,7 @@ def test_result_replacement_rolls_back_if_evidence_chunk_is_missing() -> None:
         repository, engine = await repository_fixture()
         chunks = DocumentChunker().chunk(make_document().blocks)
         text_chunk = next(chunk for chunk in chunks if chunk.source_type == SourceType.TEXT)
-        await repository.upsert_document(manifest(), chunks)
+        await repository.upsert_document(manifest(), chunks, make_document())
         await repository.create_task(task())
         valid = record(text_chunk.chunk_id)
         await repository.save_experiment_records(task_id="task-1", records=[valid])

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import re
 from collections import Counter
 from dataclasses import dataclass
@@ -13,7 +12,12 @@ from typing import Protocol
 from pydantic import ValidationError
 
 from chemextract.core.errors import ConfigurationError, IndexVersionMismatchError, RetrievalError
-from chemextract.rag import ChunkContextCatalog, DocumentChunker, EvidenceRetriever
+from chemextract.rag import (
+    ChunkContextCatalog,
+    DocumentChunker,
+    EvidenceRetriever,
+    compute_index_version,
+)
 from chemextract.schemas import (
     FIELD_REGISTRY,
     ContextBundle,
@@ -84,6 +88,30 @@ class ChemExtractToolBackend(Protocol):
     ) -> CoverageAssessmentResult: ...
 
 
+class AsyncChemExtractToolBackend(Protocol):
+    """Async variant used when MCP lazily hydrates state from MySQL."""
+
+    async def inspect_document(self, paper_id: str) -> DocumentInspection: ...
+
+    async def search_evidence(self, request: RetrievalRequest) -> SearchEvidenceResult: ...
+
+    async def get_page_context(self, request: PageContextRequest) -> ContextBundle: ...
+
+    async def get_table_context(self, request: TableContextRequest) -> ContextBundle: ...
+
+    async def ocr_page(self, request: OcrPageRequest) -> OcrPageResult: ...
+
+    async def validate_field(
+        self,
+        request: FieldValidationRequest,
+    ) -> FieldValidationResult: ...
+
+    async def assess_coverage(
+        self,
+        request: CoverageAssessmentRequest,
+    ) -> CoverageAssessmentResult: ...
+
+
 @dataclass(frozen=True, slots=True)
 class _PaperState:
     document: ParsedDocument
@@ -122,7 +150,7 @@ class InMemoryChemExtractTools:
         chunks = self._chunker.chunk(document.blocks)
         if not chunks:
             raise RetrievalError("Cannot ingest a document without retrievable chunks")
-        version = index_version or self._compute_index_version(chunks)
+        version = index_version or compute_index_version(chunks)
         self._publish_indexes(document.paper_id, chunks, version)
         state = _PaperState(
             document=document.model_copy(deep=True),
@@ -222,7 +250,7 @@ class InMemoryChemExtractTools:
         updated_report = next(item for item in updated.pages if item.page == request.page)
         updated_report.ocr_applied = True
         chunks = self._chunker.chunk(updated.blocks)
-        version = self._compute_index_version(chunks)
+        version = compute_index_version(chunks)
         self._publish_indexes(request.paper_id, chunks, version)
         with self._lock:
             self._papers[request.paper_id] = _PaperState(
@@ -357,12 +385,15 @@ class InMemoryChemExtractTools:
             )
         return state
 
-    @staticmethod
-    def _compute_index_version(chunks: list[DocumentChunk]) -> str:
-        payload = "\n".join(
-            chunk.model_dump_json() for chunk in sorted(chunks, key=lambda item: item.chunk_id)
+    def snapshot(self, paper_id: str) -> tuple[ParsedDocument, list[DocumentChunk], str]:
+        """Return defensive copies for durable cross-process persistence."""
+
+        state = self._get_state(paper_id)
+        return (
+            state.document.model_copy(deep=True),
+            [chunk.model_copy(deep=True) for chunk in state.chunks],
+            state.index_version,
         )
-        return f"sha256:{hashlib.sha256(payload.encode('utf-8')).hexdigest()}"
 
     @staticmethod
     def _validate_evidence(

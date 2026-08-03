@@ -8,7 +8,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from chemextract.core.errors import PersistenceError
-from chemextract.database.contracts import PaperManifest
+from chemextract.database.contracts import PaperManifest, PaperUpload, PersistedDocument
 from chemextract.database.models import (
     AgentEventRow,
     DocumentChunkRow,
@@ -27,6 +27,7 @@ from chemextract.schemas import (
     ExtractedField,
     ExtractionTask,
     FieldName,
+    ParsedDocument,
     SourceType,
     TaskFilter,
     TaskStatus,
@@ -47,10 +48,49 @@ class SqlAlchemyRepository:
     def __init__(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
         self._session_factory = session_factory
 
+    async def register_paper_upload(self, upload: PaperUpload) -> bool:
+        """Register an immutable file identity before parsing or task creation."""
+
+        async with transactional_session(self._session_factory) as session:
+            hash_owner = await session.scalar(
+                select(PaperRow).where(PaperRow.file_sha256 == upload.file_sha256)
+            )
+            if hash_owner is not None:
+                if hash_owner.paper_id == upload.paper_id and _upload_identity(
+                    hash_owner
+                ) == upload.model_dump(mode="json"):
+                    return False
+                raise PersistenceError(f"PDF hash already belongs to paper '{hash_owner.paper_id}'")
+            existing = await session.get(PaperRow, upload.paper_id)
+            if existing is not None:
+                if _upload_identity(existing) == upload.model_dump(mode="json"):
+                    return False
+                raise PersistenceError(f"Paper ID '{upload.paper_id}' has conflicting content")
+            session.add(
+                PaperRow(
+                    paper_id=upload.paper_id,
+                    file_name=upload.file_name,
+                    source_path=upload.source_path,
+                    file_sha256=upload.file_sha256,
+                    page_count=0,
+                    parse_status="uploaded",
+                    index_version=None,
+                    warnings_json=[],
+                    parsed_document_json=None,
+                )
+            )
+        return True
+
+    async def get_paper_upload(self, paper_id: str) -> PaperUpload | None:
+        async with self._session_factory() as session:
+            row = await session.get(PaperRow, paper_id)
+            return PaperUpload.model_validate(_upload_identity(row)) if row is not None else None
+
     async def upsert_document(
         self,
         manifest: PaperManifest,
         chunks: list[DocumentChunk],
+        document: ParsedDocument,
     ) -> None:
         if not chunks:
             raise PersistenceError("A persisted paper requires at least one chunk")
@@ -59,6 +99,12 @@ class SqlAlchemyRepository:
         chunk_ids = [chunk.chunk_id for chunk in chunks]
         if len(chunk_ids) != len(set(chunk_ids)):
             raise PersistenceError("Document chunk IDs must be unique")
+        if document.paper_id != manifest.paper_id:
+            raise PersistenceError("Parsed document belongs to another paper")
+        if document.page_count != manifest.page_count:
+            raise PersistenceError("Parsed document page count differs from its manifest")
+        if document.source_path != manifest.source_path:
+            raise PersistenceError("Parsed document source path differs from its manifest")
 
         async with transactional_session(self._session_factory) as session:
             hash_owner = await session.scalar(
@@ -77,9 +123,18 @@ class SqlAlchemyRepository:
                     parse_status=manifest.parse_status,
                     index_version=manifest.index_version,
                     warnings_json=manifest.warnings,
+                    parsed_document_json=document.model_dump(mode="json"),
                 )
                 session.add(paper)
             else:
+                manifest_upload = {
+                    "paper_id": manifest.paper_id,
+                    "file_name": manifest.file_name,
+                    "source_path": manifest.source_path,
+                    "file_sha256": manifest.file_sha256,
+                }
+                if _upload_identity(paper) != manifest_upload:
+                    raise PersistenceError("Parsed document differs from its registered upload")
                 paper.file_name = manifest.file_name
                 paper.source_path = manifest.source_path
                 paper.file_sha256 = manifest.file_sha256
@@ -87,6 +142,7 @@ class SqlAlchemyRepository:
                 paper.parse_status = manifest.parse_status
                 paper.index_version = manifest.index_version
                 paper.warnings_json = manifest.warnings
+                paper.parsed_document_json = document.model_dump(mode="json")
 
             # No ORM relationships are declared intentionally, so make the
             # parent row visible before child chunk foreign keys are checked.
@@ -101,6 +157,25 @@ class SqlAlchemyRepository:
                         raise PersistenceError("Chunk ID collision across papers")
                     for name, value in values.items():
                         setattr(row, name, value)
+
+    async def get_persisted_document(self, paper_id: str) -> PersistedDocument | None:
+        async with self._session_factory() as session:
+            row = await session.get(PaperRow, paper_id)
+            if row is None or row.parsed_document_json is None or row.index_version is None:
+                return None
+            upload = PaperUpload.model_validate(_upload_identity(row))
+            manifest = PaperManifest(
+                **upload.model_dump(mode="json"),
+                page_count=row.page_count,
+                parse_status=row.parse_status,
+                index_version=row.index_version,
+                warnings=row.warnings_json,
+            )
+            return PersistedDocument(
+                upload=upload,
+                manifest=manifest,
+                document=ParsedDocument.model_validate(row.parsed_document_json),
+            )
 
     async def get_document_chunks(
         self,
@@ -298,6 +373,15 @@ def _chunk_values(chunk: DocumentChunk, index_version: str) -> dict[str, object]
         "table_id": chunk.table_id,
         "block_ids_json": chunk.block_ids,
         "chunk_metadata_json": chunk.metadata,
+    }
+
+
+def _upload_identity(row: PaperRow) -> dict[str, str]:
+    return {
+        "paper_id": row.paper_id,
+        "file_name": row.file_name,
+        "source_path": row.source_path,
+        "file_sha256": row.file_sha256,
     }
 
 

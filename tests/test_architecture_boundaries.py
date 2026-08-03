@@ -50,6 +50,7 @@ LAYER_FORBIDDEN_IMPORTS: dict[str, tuple[str, ...]] = {
         "chemextract.rag",
         "chemextract.services",
     ),
+    "worker": ("chemextract.api",),
 }
 
 

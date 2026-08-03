@@ -46,8 +46,9 @@ class PaperRow(TimestampMixin, Base):
     file_sha256: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
     page_count: Mapped[int] = mapped_column(Integer, nullable=False)
     parse_status: Mapped[str] = mapped_column(String(32), nullable=False)
-    index_version: Mapped[str] = mapped_column(String(80), nullable=False)
+    index_version: Mapped[str | None] = mapped_column(String(80))
     warnings_json: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
+    parsed_document_json: Mapped[dict[str, Any] | None] = mapped_column(JSON)
 
 
 class DocumentChunkRow(TimestampMixin, Base):

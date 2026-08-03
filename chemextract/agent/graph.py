@@ -57,7 +57,7 @@ class ChemExtractAgentWorkflow:
         builder.add_conditional_edges(
             "analyze_task",
             self._route_after_plan,
-            {"extract": "extract_field", "end": END},
+            {"extract": "extract_field", "assess": "assess_coverage", "end": END},
         )
         builder.add_conditional_edges(
             "extract_field",
@@ -103,8 +103,14 @@ class ChemExtractAgentWorkflow:
         }
 
     @staticmethod
-    def _route_after_plan(state: AgentState) -> Literal["extract", "end"]:
-        return "extract" if state.status == TaskStatus.EXTRACTING else "end"
+    def _route_after_plan(state: AgentState) -> Literal["extract", "assess", "end"]:
+        if state.status != TaskStatus.EXTRACTING:
+            return "end"
+        plan = cast(TaskPlan, state.plan)
+        completed = {field.field_name for field in state.extracted_fields}
+        if plan.field_plans and all(item.field_name in completed for item in plan.field_plans):
+            return "assess"
+        return "extract"
 
     async def _extract_field(self, state: AgentState) -> dict[str, object]:
         plan = cast(TaskPlan, state.plan)

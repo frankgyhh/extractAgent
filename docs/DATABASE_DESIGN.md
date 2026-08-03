@@ -6,7 +6,9 @@ replaces the relational audit record.
 
 ## Durable entities
 
-- `papers`: one immutable PDF identity plus its current parse/index version.
+- `papers`: one immutable PDF identity, upload/parse lifecycle, current index
+  version, and normalized `ParsedDocument` snapshot. The snapshot lets the
+  independent MCP process rebuild sparse/context state after a restart.
 - `document_chunks`: normalized text/table/OCR chunks. These rows let another
   process rebuild the in-memory BM25 index after a restart without reparsing the
   PDF; Chroma stores the corresponding dense vectors separately.

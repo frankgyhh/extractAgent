@@ -96,6 +96,25 @@ class PaddleOcrEngine:
         return lines
 
 
+class LazyPaddleOcrEngine:
+    """Delay Paddle model initialization until the parser finds a scanned page."""
+
+    name = PaddleOcrEngine.name
+
+    def __init__(self, *, language: str = "en", device: str = "cpu") -> None:
+        self._language = language
+        self._device = device
+        self._engine: PaddleOcrEngine | None = None
+        self._lock = RLock()
+
+    def recognize(self, image: Any) -> list[OcrLine]:
+        with self._lock:
+            if self._engine is None:
+                self._engine = PaddleOcrEngine(language=self._language, device=self._device)
+            engine = self._engine
+        return engine.recognize(image)
+
+
 def extract_ocr_blocks_from_document(
     document: pdfium.PdfDocument,
     *,

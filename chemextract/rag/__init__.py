@@ -2,7 +2,7 @@
 
 from chemextract.rag.bm25 import BM25Index
 from chemextract.rag.chroma import ChromaDenseIndex
-from chemextract.rag.chunking import ChunkingConfig, DocumentChunker
+from chemextract.rag.chunking import ChunkingConfig, DocumentChunker, compute_index_version
 from chemextract.rag.context import ChunkContextCatalog
 from chemextract.rag.embeddings import ChromaDefaultEmbeddingProvider, EmbeddingProvider
 from chemextract.rag.hybrid import EvidenceRetriever, HybridRetrievalConfig, HybridRetriever
@@ -19,6 +19,7 @@ __all__ = [
     "EvidenceRetriever",
     "HybridRetrievalConfig",
     "HybridRetriever",
+    "compute_index_version",
     "normalize_chemical_text",
     "tokenize_chemical_text",
 ]

@@ -10,6 +10,15 @@ from dataclasses import dataclass
 from chemextract.schemas import DocumentBlock, DocumentChunk, SourceType
 
 
+def compute_index_version(chunks: list[DocumentChunk]) -> str:
+    """Hash the complete normalized chunk snapshot for cache and index coherence."""
+
+    payload = "\n".join(
+        chunk.model_dump_json() for chunk in sorted(chunks, key=lambda item: item.chunk_id)
+    )
+    return f"sha256:{hashlib.sha256(payload.encode('utf-8')).hexdigest()}"
+
+
 @dataclass(frozen=True, slots=True)
 class ChunkingConfig:
     """Deterministic limits used before building Dense and BM25 indexes."""

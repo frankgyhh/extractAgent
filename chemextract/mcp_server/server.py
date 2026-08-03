@@ -23,11 +23,11 @@ from chemextract.schemas import (
     SourceType,
     TableContextRequest,
 )
-from chemextract.services import ChemExtractToolBackend
+from chemextract.services import AsyncChemExtractToolBackend, ChemExtractToolBackend
 
 
 def create_mcp_server(
-    backend: ChemExtractToolBackend,
+    backend: ChemExtractToolBackend | AsyncChemExtractToolBackend,
     *,
     host: str = "127.0.0.1",
     port: int = 8001,
@@ -48,13 +48,14 @@ def create_mcp_server(
     )
 
     @server.tool(structured_output=True)
-    def inspect_document(paper_id: str) -> DocumentInspection:
+    async def inspect_document(paper_id: str) -> DocumentInspection:
         """Inspect page types, OCR requirements, tables, warnings, and index version."""
 
-        return backend.inspect_document(paper_id)
+        result = backend.inspect_document(paper_id)
+        return await result if hasattr(result, "__await__") else result
 
     @server.tool(structured_output=True)
-    def search_evidence(
+    async def search_evidence(
         paper_id: str,
         query: str,
         top_k: int = 5,
@@ -64,7 +65,7 @@ def create_mcp_server(
     ) -> SearchEvidenceResult:
         """Run paper-scoped BM25 + Chroma Hybrid RAG and return ranked evidence chunks."""
 
-        return backend.search_evidence(
+        result = backend.search_evidence(
             RetrievalRequest(
                 paper_id=paper_id,
                 query=query,
@@ -74,9 +75,10 @@ def create_mcp_server(
                 index_version=index_version,
             )
         )
+        return await result if hasattr(result, "__await__") else result
 
     @server.tool(structured_output=True)
-    def get_page_context(
+    async def get_page_context(
         paper_id: str,
         page: int,
         radius: int = 0,
@@ -86,7 +88,7 @@ def create_mcp_server(
     ) -> ContextBundle:
         """Expand a target page with a bounded, target-prioritized page window."""
 
-        return backend.get_page_context(
+        result = backend.get_page_context(
             PageContextRequest(
                 paper_id=paper_id,
                 page=page,
@@ -96,9 +98,10 @@ def create_mcp_server(
                 index_version=index_version,
             )
         )
+        return await result if hasattr(result, "__await__") else result
 
     @server.tool(structured_output=True)
-    def get_table_context(
+    async def get_table_context(
         paper_id: str,
         table_id: str,
         max_chunks: int = 50,
@@ -106,7 +109,7 @@ def create_mcp_server(
     ) -> ContextBundle:
         """Return all ordered chunks for one table, including repeated headers."""
 
-        return backend.get_table_context(
+        result = backend.get_table_context(
             TableContextRequest(
                 paper_id=paper_id,
                 table_id=table_id,
@@ -114,9 +117,10 @@ def create_mcp_server(
                 index_version=index_version,
             )
         )
+        return await result if hasattr(result, "__await__") else result
 
     @server.tool(structured_output=True)
-    def ocr_page(
+    async def ocr_page(
         paper_id: str,
         page: int,
         force: bool = False,
@@ -124,7 +128,7 @@ def create_mcp_server(
     ) -> OcrPageResult:
         """OCR exactly one page and rebuild its versioned retrieval indexes."""
 
-        return backend.ocr_page(
+        result = backend.ocr_page(
             OcrPageRequest(
                 paper_id=paper_id,
                 page=page,
@@ -132,9 +136,10 @@ def create_mcp_server(
                 index_version=index_version,
             )
         )
+        return await result if hasattr(result, "__await__") else result
 
     @server.tool(structured_output=True)
-    def validate_field(
+    async def validate_field(
         paper_id: str,
         field_name: FieldName,
         value: FieldValue,
@@ -144,7 +149,7 @@ def create_mcp_server(
     ) -> FieldValidationResult:
         """Validate value kind, unit, paper identity, page, chunk, table, and quote."""
 
-        return backend.validate_field(
+        result = backend.validate_field(
             FieldValidationRequest(
                 paper_id=paper_id,
                 field_name=field_name,
@@ -154,9 +159,10 @@ def create_mcp_server(
                 index_version=index_version,
             )
         )
+        return await result if hasattr(result, "__await__") else result
 
     @server.tool(structured_output=True)
-    def assess_coverage(
+    async def assess_coverage(
         paper_id: str,
         required_fields: list[FieldName],
         extracted_fields: list[ExtractedField],
@@ -164,7 +170,7 @@ def create_mcp_server(
     ) -> CoverageAssessmentResult:
         """Classify required fields as covered, missing, review, or unsupported."""
 
-        return backend.assess_coverage(
+        result = backend.assess_coverage(
             CoverageAssessmentRequest(
                 paper_id=paper_id,
                 required_fields=required_fields,
@@ -172,5 +178,6 @@ def create_mcp_server(
                 minimum_confidence=minimum_confidence,
             )
         )
+        return await result if hasattr(result, "__await__") else result
 
     return server

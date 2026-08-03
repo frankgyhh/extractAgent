@@ -1,0 +1,29 @@
+# Independent Worker pipeline
+
+The Worker is the only process authorized to execute expensive PDF, OCR, RAG,
+and Agent work. FastAPI will validate uploads, create MySQL rows, enqueue task
+IDs, and return immediately.
+
+## Processing order
+
+1. Claim one Redis Stream message and acquire its token-owned task lease.
+2. Load the immutable task and uploaded-PDF identity from MySQL.
+3. Reuse an existing parsed snapshot or run adaptive PDF/OCR parsing.
+4. Build normalized chunks, compute a content-derived index version, and
+   replace the Chroma paper index.
+5. Persist the parsed snapshot and chunks so the MCP process can lazily rebuild
+   BM25 and page/table context without sharing Python memory with the Worker.
+6. Execute LangGraph + DeepSeek ReAct against the HTTP MCP Server, saving each
+   graph state to a Redis checkpoint.
+7. Persist experiment records and evidence before marking the MySQL task as
+   completed. This ordering prevents a visible completed task without results.
+8. Update terminal Redis progress and ACK only after all durable writes succeed.
+
+Expected document or Agent failures become durable `failed` tasks and are
+acknowledged. MySQL/Redis outages and unexpected crashes leave the stream entry
+pending, allowing another Worker to recover it with `XAUTOCLAIM`. A random lock
+token prevents the original and recovery Workers from processing concurrently.
+
+The first version assembles one experiment record per task. Multi-experiment
+segmentation is deliberately deferred until the single-record evidence chain is
+measured on the development PDF set.
