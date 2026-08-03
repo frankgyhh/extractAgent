@@ -1,0 +1,264 @@
+"""HTTP contract tests with no MySQL, Redis, OCR, RAG, or LLM process."""
+
+from __future__ import annotations
+
+import shutil
+import unittest
+from hashlib import sha256
+from pathlib import Path
+from uuid import uuid4
+
+from fastapi.testclient import TestClient
+
+from chemextract.api import ApiServices, create_app
+from chemextract.core import ProjectPaths, Settings
+from chemextract.core.errors import PersistenceConflictError, RuntimeStateError
+from chemextract.database import PaperUpload, PersistedDocument
+from chemextract.runtime import TaskProgress
+from chemextract.schemas import ExperimentRecord, ExtractionTask, TaskStatus
+
+
+class FakeRepository:
+    def __init__(self) -> None:
+        self.papers: dict[str, PaperUpload] = {}
+        self.documents: dict[str, PersistedDocument] = {}
+        self.tasks: dict[str, ExtractionTask] = {}
+        self.records: dict[str, list[ExperimentRecord]] = {}
+        self.available = True
+
+    async def ping(self) -> None:
+        if not self.available:
+            raise ConnectionError("mysql unavailable")
+
+    async def register_paper_upload(self, upload: PaperUpload) -> bool:
+        if upload.paper_id in self.papers:
+            return False
+        self.papers[upload.paper_id] = upload
+        return True
+
+    async def get_paper_upload(self, paper_id: str) -> PaperUpload | None:
+        return self.papers.get(paper_id)
+
+    async def get_persisted_document(self, paper_id: str) -> PersistedDocument | None:
+        return self.documents.get(paper_id)
+
+    async def create_task(self, task: ExtractionTask) -> bool:
+        existing = self.tasks.get(task.task_id)
+        if existing is not None:
+            if existing != task:
+                raise PersistenceConflictError("conflicting task")
+            return False
+        self.tasks[task.task_id] = task
+        return True
+
+    async def get_task(self, task_id: str) -> ExtractionTask | None:
+        return self.tasks.get(task_id)
+
+    async def get_experiment_records(self, task_id: str) -> list[ExperimentRecord]:
+        return self.records.get(task_id, [])
+
+
+class FakeRuntime:
+    def __init__(self) -> None:
+        self.enqueued: list[ExtractionTask] = []
+        self.progress: dict[str, TaskProgress] = {}
+        self.available = True
+
+    async def ping(self) -> None:
+        if not self.available:
+            raise ConnectionError("redis unavailable")
+
+    async def enqueue(self, task: ExtractionTask) -> str:
+        if not self.available:
+            raise RuntimeStateError("redis unavailable")
+        if all(existing.task_id != task.task_id for existing in self.enqueued):
+            self.enqueued.append(task)
+        return f"1-{len(self.enqueued)}"
+
+    async def get_progress(self, task_id: str) -> TaskProgress | None:
+        return self.progress.get(task_id)
+
+
+class ApiTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.runtime_root = Path("data") / "test-api" / uuid4().hex
+        self.paths = ProjectPaths.from_root(Path.cwd(), self.runtime_root)
+        self.repository = FakeRepository()
+        self.runtime = FakeRuntime()
+        self.settings = Settings(
+            _env_file=None,
+            CHEMEXTRACT_DATA_DIR=str(self.runtime_root),
+            API_MAX_UPLOAD_BYTES=1024,
+        )
+        services = ApiServices(
+            repository=self.repository,
+            runtime=self.runtime,
+            paths=self.paths,
+            settings=self.settings,
+        )
+        self.client_context = TestClient(create_app(services=services))
+        self.client = self.client_context.__enter__()
+
+    def tearDown(self) -> None:
+        self.client_context.__exit__(None, None, None)
+        if self.runtime_root.exists():
+            shutil.rmtree(self.runtime_root)
+
+    def upload_pdf(self, name: str = "paper.pdf") -> dict[str, object]:
+        response = self.client.post(
+            "/api/v1/papers",
+            files={"file": (name, b"%PDF-1.7\n%%EOF", "application/pdf")},
+        )
+        self.assertEqual(response.status_code, 201)
+        return response.json()
+
+    def test_upload_is_content_addressed_and_deduplicated(self) -> None:
+        first = self.upload_pdf("../unsafe/paper.pdf")
+        second = self.client.post(
+            "/api/v1/papers",
+            files={"file": ("renamed.pdf", b"%PDF-1.7\n%%EOF", "application/pdf")},
+        )
+
+        self.assertEqual(first["file_name"], "paper.pdf")
+        self.assertEqual(second.status_code, 200)
+        self.assertTrue(second.json()["deduplicated"])
+        paper_id = str(first["paper_id"])
+        self.assertTrue((self.paths.uploads / f"{paper_id}.pdf").is_file())
+        self.assertEqual(len(self.repository.papers), 1)
+
+    def test_upload_rejects_non_pdf_and_oversized_content(self) -> None:
+        wrong_extension = self.client.post(
+            "/api/v1/papers",
+            files={"file": ("paper.txt", b"%PDF-1.7", "application/pdf")},
+        )
+        wrong_magic = self.client.post(
+            "/api/v1/papers",
+            files={"file": ("paper.pdf", b"not a pdf", "application/pdf")},
+        )
+        oversized = self.client.post(
+            "/api/v1/papers",
+            files={"file": ("paper.pdf", b"%PDF-" + b"x" * 1020, "application/pdf")},
+        )
+
+        self.assertEqual(wrong_extension.status_code, 415)
+        self.assertEqual(wrong_extension.json()["detail"]["code"], "unsupported_media_type")
+        self.assertEqual(wrong_magic.status_code, 415)
+        self.assertEqual(oversized.status_code, 413)
+        self.assertIn("X-Request-ID", oversized.headers)
+        self.assertEqual(list(self.paths.uploads.glob(".upload-*.tmp")), [])
+
+    def test_upload_repairs_an_unregistered_partial_file(self) -> None:
+        content = b"%PDF-1.7\n%%EOF"
+        file_sha256 = sha256(content).hexdigest()
+        paper_id = f"paper-{file_sha256}"
+        self.paths.ensure_runtime_dirs()
+        final_path = self.paths.uploads / f"{paper_id}.pdf"
+        final_path.write_bytes(b"partial")
+
+        response = self.client.post(
+            "/api/v1/papers",
+            files={"file": ("paper.pdf", content, "application/pdf")},
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(final_path.read_bytes(), content)
+        self.assertIn(paper_id, self.repository.papers)
+
+    def test_create_task_is_idempotent_and_only_enqueues(self) -> None:
+        paper = self.upload_pdf()
+        payload = {
+            "paper_id": paper["paper_id"],
+            "instruction": "Extract catalyst and reaction temperature with evidence.",
+            "requested_fields": ["catalyst", "temperature"],
+        }
+        headers = {"Idempotency-Key": "browser-request-0001"}
+
+        first = self.client.post("/api/v1/tasks", json=payload, headers=headers)
+        second = self.client.post("/api/v1/tasks", json=payload, headers=headers)
+
+        self.assertEqual(first.status_code, 202)
+        self.assertEqual(first.json()["task_id"], second.json()["task_id"])
+        self.assertFalse(first.json()["deduplicated"])
+        self.assertTrue(second.json()["deduplicated"])
+        self.assertEqual(len(self.repository.tasks), 1)
+        self.assertEqual(len(self.runtime.enqueued), 1)
+
+        conflict = self.client.post(
+            "/api/v1/tasks",
+            json={**payload, "instruction": "Extract pressure instead"},
+            headers=headers,
+        )
+        self.assertEqual(conflict.status_code, 409)
+        self.assertEqual(conflict.json()["detail"]["code"], "persistence_conflict")
+
+    def test_retry_recovers_after_redis_enqueue_failure(self) -> None:
+        paper = self.upload_pdf()
+        payload = {"paper_id": paper["paper_id"], "instruction": "Extract catalyst fields"}
+        headers = {"Idempotency-Key": "browser-request-redis-retry"}
+        self.runtime.available = False
+
+        failed = self.client.post("/api/v1/tasks", json=payload, headers=headers)
+        self.runtime.available = True
+        recovered = self.client.post("/api/v1/tasks", json=payload, headers=headers)
+
+        self.assertEqual(failed.status_code, 503)
+        self.assertEqual(failed.json()["detail"]["code"], "runtime_unavailable")
+        self.assertEqual(recovered.status_code, 202)
+        self.assertTrue(recovered.json()["deduplicated"])
+        self.assertEqual(len(self.repository.tasks), 1)
+        self.assertEqual(len(self.runtime.enqueued), 1)
+
+    def test_create_task_requires_known_paper_and_idempotency_key(self) -> None:
+        payload = {"paper_id": "missing", "instruction": "Extract catalyst fields"}
+        no_key = self.client.post("/api/v1/tasks", json=payload)
+        unknown = self.client.post(
+            "/api/v1/tasks",
+            json=payload,
+            headers={"Idempotency-Key": "browser-request-0002"},
+        )
+
+        self.assertEqual(no_key.status_code, 422)
+        self.assertEqual(no_key.json()["detail"]["code"], "validation_error")
+        self.assertEqual(unknown.status_code, 404)
+
+    def test_status_prefers_redis_progress_and_results_require_terminal_task(self) -> None:
+        paper = self.upload_pdf()
+        accepted = self.client.post(
+            "/api/v1/tasks",
+            json={"paper_id": paper["paper_id"], "instruction": "Extract all known fields"},
+            headers={"Idempotency-Key": "browser-request-0003"},
+        ).json()
+        task_id = str(accepted["task_id"])
+        self.runtime.progress[task_id] = TaskProgress(
+            task_id=task_id,
+            status=TaskStatus.INDEXING,
+            stage="rag_index_ready",
+            percent=35,
+        )
+
+        progress = self.client.get(f"/api/v1/tasks/{task_id}")
+        pending_results = self.client.get(f"/api/v1/tasks/{task_id}/results")
+        task = self.repository.tasks[task_id]
+        self.repository.tasks[task_id] = task.model_copy(
+            update={"status": TaskStatus.COMPLETED}
+        )
+        completed_results = self.client.get(f"/api/v1/tasks/{task_id}/results")
+
+        self.assertEqual(progress.json()["stage"], "rag_index_ready")
+        self.assertEqual(progress.json()["percent"], 35)
+        self.assertEqual(pending_results.status_code, 409)
+        self.assertEqual(completed_results.status_code, 200)
+        self.assertEqual(completed_results.json()["records"], [])
+
+    def test_readiness_reports_dependency_failure(self) -> None:
+        healthy = self.client.get("/health/ready")
+        self.runtime.available = False
+        degraded = self.client.get("/health/ready")
+
+        self.assertEqual(healthy.status_code, 200)
+        self.assertEqual(degraded.status_code, 503)
+        self.assertEqual(degraded.json()["dependencies"]["redis"], "unavailable")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -28,6 +28,9 @@ dependencies = [
     "alembic==1.18.5",
     "asyncmy==0.2.11",
     "redis==8.1.0",
+    "fastapi==0.141.1",
+    "python-multipart==0.0.32",
+    "uvicorn==0.52.1",
 ]
 
 [project.optional-dependencies]
@@ -40,6 +43,7 @@ ocr = [
 chemextract-parse = "chemextract.document.cli:main"
 chemextract-mcp = "chemextract.mcp_server.main:main"
 chemextract-worker = "chemextract.worker.main:main"
+chemextract-api = "chemextract.api.main:main"
 
 [dependency-groups]
 dev = [

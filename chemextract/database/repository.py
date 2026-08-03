@@ -5,9 +5,10 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 from sqlalchemy import delete, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from chemextract.core.errors import PersistenceError
+from chemextract.core.errors import PersistenceConflictError, PersistenceError
 from chemextract.database.contracts import PaperManifest, PaperUpload, PersistedDocument
 from chemextract.database.models import (
     AgentEventRow,
@@ -48,6 +49,15 @@ class SqlAlchemyRepository:
     def __init__(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
         self._session_factory = session_factory
 
+    async def ping(self) -> None:
+        """Fail fast when the durable store is unavailable."""
+
+        try:
+            async with self._session_factory() as session:
+                await session.execute(select(1))
+        except SQLAlchemyError as error:
+            raise PersistenceError("Could not ping database") from error
+
     async def register_paper_upload(self, upload: PaperUpload) -> bool:
         """Register an immutable file identity before parsing or task creation."""
 
@@ -60,12 +70,16 @@ class SqlAlchemyRepository:
                     hash_owner
                 ) == upload.model_dump(mode="json"):
                     return False
-                raise PersistenceError(f"PDF hash already belongs to paper '{hash_owner.paper_id}'")
+                raise PersistenceConflictError(
+                    f"PDF hash already belongs to paper '{hash_owner.paper_id}'"
+                )
             existing = await session.get(PaperRow, upload.paper_id)
             if existing is not None:
                 if _upload_identity(existing) == upload.model_dump(mode="json"):
                     return False
-                raise PersistenceError(f"Paper ID '{upload.paper_id}' has conflicting content")
+                raise PersistenceConflictError(
+                    f"Paper ID '{upload.paper_id}' has conflicting content"
+                )
             session.add(
                 PaperRow(
                     paper_id=upload.paper_id,
@@ -204,7 +218,9 @@ class SqlAlchemyRepository:
             if existing is not None:
                 if _task_identity(existing) == _domain_task_identity(task):
                     return False
-                raise PersistenceError(f"Task ID '{task.task_id}' has conflicting content")
+                raise PersistenceConflictError(
+                    f"Task ID '{task.task_id}' has conflicting content"
+                )
             session.add(
                 ExtractionTaskRow(
                     task_id=task.task_id,

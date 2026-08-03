@@ -226,19 +226,19 @@
 
 1天。
 
-## 阶段 9：FastAPI与基础Web页面
+## 阶段 9：FastAPI与Vue Web页面
 
 ### 工作
 
 - 实现上传、创建任务、查看状态、结果、证据和导出接口。
 - 任务创建后立即返回 `task_id`，前端查询阶段状态。
 - API只负责创建任务，耗时的解析、OCR、RAG和Agent流程由独立Worker执行。
-- 使用普通HTML/CSS/JavaScript建立基础操作页面。
+- 使用 Vue 3 + TypeScript 建立上传、任务配置、进度与证据结果页面。
 - 增加文件类型、大小、路径和异常响应校验。
 
 ### 产物
 
-- FastAPI服务与OpenAPI文档。
+- FastAPI服务、OpenAPI文档与Vue单页应用。
 - 可完成上传、输入任务、查看证据、导出结果的页面。
 
 ### 验收
@@ -326,4 +326,4 @@
 4. 向用户解释关键代码、设计取舍和面试可能追问。
 5. 用户确认后更新计划状态并进入下一阶段。
 
-当前已完成阶段 0～7，并通过真实 DeepSeek + MCP ReAct Smoke Test 验收 M3 Agent 闭环。下一步进入阶段 8：设计 MySQL 持久化模型、Redis 任务/缓存边界和 Worker 数据流。
+当前已完成阶段 0～8，并通过真实 DeepSeek + MCP ReAct Smoke Test、MySQL事务测试、Redis运行态测试和可恢复Worker测试。阶段9的FastAPI核心接口已经完成；下一步实现JSON/Excel导出接口与Vue 3页面，再进入Docker Compose部署。

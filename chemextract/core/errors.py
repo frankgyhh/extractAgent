@@ -34,5 +34,9 @@ class PersistenceError(ChemExtractError):
     """Raised when durable state violates an identity or transaction boundary."""
 
 
+class PersistenceConflictError(PersistenceError):
+    """Raised when an idempotent durable identity has conflicting content."""
+
+
 class RuntimeStateError(ChemExtractError):
     """Raised when transient queue, cache, lock, or checkpoint state is unavailable."""

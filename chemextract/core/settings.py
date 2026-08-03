@@ -19,6 +19,17 @@ class Settings(BaseSettings):
     environment: str = Field(default="development", validation_alias="CHEMEXTRACT_ENV")
     log_level: str = Field(default="INFO", validation_alias="CHEMEXTRACT_LOG_LEVEL")
     data_dir: Path = Field(default=Path("data"), validation_alias="CHEMEXTRACT_DATA_DIR")
+    api_host: str = Field(default="0.0.0.0", validation_alias="API_HOST")
+    api_port: int = Field(default=8000, validation_alias="API_PORT", ge=1, le=65535)
+    api_max_upload_bytes: int = Field(
+        default=50 * 1024 * 1024,
+        validation_alias="API_MAX_UPLOAD_BYTES",
+        ge=1024,
+    )
+    cors_origins: list[str] = Field(
+        default_factory=lambda: ["http://localhost:5173", "http://127.0.0.1:5173"],
+        validation_alias="CORS_ORIGINS",
+    )
 
     deepseek_api_key: SecretStr | None = Field(default=None, validation_alias="DEEPSEEK_API_KEY")
     deepseek_base_url: str = Field(

@@ -1,0 +1,59 @@
+"""Public versioned HTTP request and response contracts."""
+
+from __future__ import annotations
+
+from pydantic import Field
+
+from chemextract.schemas import (
+    ExperimentRecord,
+    FieldName,
+    TaskFilter,
+    TaskStatus,
+)
+from chemextract.schemas.base import StrictSchema
+
+
+class PaperResponse(StrictSchema):
+    paper_id: str
+    file_name: str
+    status: str
+    page_count: int | None = None
+    index_version: str | None = None
+    warnings: list[str] = Field(default_factory=list)
+    deduplicated: bool = False
+
+
+class CreateTaskRequest(StrictSchema):
+    paper_id: str = Field(min_length=1, max_length=128)
+    instruction: str = Field(min_length=3, max_length=4000)
+    requested_fields: list[FieldName] = Field(default_factory=list)
+    filters: list[TaskFilter] = Field(default_factory=list)
+
+
+class TaskAcceptedResponse(StrictSchema):
+    task_id: str
+    paper_id: str
+    status: TaskStatus
+    queue_message_id: str
+    deduplicated: bool
+
+
+class TaskStatusResponse(StrictSchema):
+    task_id: str
+    paper_id: str
+    status: TaskStatus
+    stage: str
+    percent: int = Field(ge=0, le=100)
+    message: str | None = None
+
+
+class TaskResultsResponse(StrictSchema):
+    task_id: str
+    paper_id: str
+    status: TaskStatus
+    records: list[ExperimentRecord]
+
+
+class HealthResponse(StrictSchema):
+    status: str
+    dependencies: dict[str, str] = Field(default_factory=dict)
