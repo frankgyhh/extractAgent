@@ -25,7 +25,15 @@ from chemextract.schemas.fields import (
     get_field_definition,
     resolve_field_name,
 )
-from chemextract.schemas.retrieval import RetrievalHit, RetrievalRequest, RetrieverType
+from chemextract.schemas.retrieval import (
+    ContextBundle,
+    ContextKind,
+    PageContextRequest,
+    RetrievalHit,
+    RetrievalRequest,
+    RetrieverType,
+    TableContextRequest,
+)
 from chemextract.schemas.task import ExtractionTask, FieldPlan, TaskFilter, TaskPlan
 from chemextract.schemas.values import (
     CompositionValue,
@@ -42,6 +50,8 @@ __all__ = [
     "AgentTraceEvent",
     "BoundingBox",
     "CompositionValue",
+    "ContextBundle",
+    "ContextKind",
     "DocumentBlock",
     "DocumentChunk",
     "Evidence",
@@ -58,6 +68,7 @@ __all__ = [
     "FlowValue",
     "GasComponent",
     "PageContentType",
+    "PageContextRequest",
     "PageParseReport",
     "ParsedDocument",
     "QuantityValue",
@@ -65,6 +76,7 @@ __all__ = [
     "RetrievalRequest",
     "RetrieverType",
     "SourceType",
+    "TableContextRequest",
     "TaskFilter",
     "TaskPlan",
     "TaskStatus",
