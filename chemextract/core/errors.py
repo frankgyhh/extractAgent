@@ -40,3 +40,7 @@ class PersistenceConflictError(PersistenceError):
 
 class RuntimeStateError(ChemExtractError):
     """Raised when transient queue, cache, lock, or checkpoint state is unavailable."""
+
+
+class ExportError(ChemExtractError):
+    """Raised when a derived JSON or Excel result artifact cannot be generated."""

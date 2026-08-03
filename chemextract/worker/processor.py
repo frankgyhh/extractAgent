@@ -13,6 +13,7 @@ from chemextract.core.errors import (
     PersistenceError,
 )
 from chemextract.database import PaperUpload
+from chemextract.exporters import ExportArtifacts
 from chemextract.runtime import RuntimeStore, TaskProgress
 from chemextract.schemas import (
     AgentState,
@@ -71,6 +72,16 @@ class AgentTaskRunner(Protocol):
     ) -> AgentState: ...
 
 
+class ResultExporter(Protocol):
+    async def export(
+        self,
+        *,
+        task: ExtractionTask,
+        status: TaskStatus,
+        records: list[ExperimentRecord],
+    ) -> ExportArtifacts: ...
+
+
 class TaskProcessor:
     """Run deterministic stages around the bounded LangGraph Agent."""
 
@@ -81,11 +92,13 @@ class TaskProcessor:
         runtime: RuntimeStore,
         ingestor: DocumentIngestor,
         agent: AgentTaskRunner,
+        exporter: ResultExporter,
     ) -> None:
         self._repository = repository
         self._runtime = runtime
         self._ingestor = ingestor
         self._agent = agent
+        self._exporter = exporter
 
     async def process(self, task_id: str) -> ProcessOutcome:
         lease = await self._runtime.acquire_task_lock(task_id)
@@ -126,6 +139,11 @@ class TaskProcessor:
                 # remains retryable instead of exposing a completed task without results.
                 await self._repository.save_experiment_records(
                     task_id=task_id,
+                    records=records,
+                )
+                await self._exporter.export(
+                    task=task,
+                    status=final_state.status,
                     records=records,
                 )
             await self._repository.save_agent_state(final_state)

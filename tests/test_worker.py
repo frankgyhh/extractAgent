@@ -5,8 +5,10 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-from chemextract.core.errors import DocumentProcessingError, PersistenceError
+from chemextract.core import ProjectPaths
+from chemextract.core.errors import DocumentProcessingError, ExportError, PersistenceError
 from chemextract.database import PaperManifest, PaperUpload, PersistedDocument
+from chemextract.exporters import ExportArtifacts, export_paths
 from chemextract.runtime import RedisRuntimeStore
 from chemextract.schemas import (
     AgentState,
@@ -201,6 +203,31 @@ class FakeAgent:
         )
 
 
+class FakeExporter:
+    def __init__(self, events: list[str], *, fail: bool = False) -> None:
+        self._events = events
+        self._fail = fail
+
+    async def export(
+        self,
+        *,
+        task: ExtractionTask,
+        status: TaskStatus,
+        records: list[ExperimentRecord],
+    ) -> ExportArtifacts:
+        assert status in {TaskStatus.COMPLETED, TaskStatus.COMPLETED_WITH_REVIEW}
+        assert records
+        self._events.append("exports")
+        if self._fail:
+            raise ExportError("disk unavailable")
+        paths = ProjectPaths.from_root(Path.cwd(), "data/test-worker-exports")
+        return ExportArtifacts(
+            task_id=task.task_id,
+            source_fingerprint="a" * 64,
+            paths=export_paths(paths, task.task_id),
+        )
+
+
 class FixedOutcomeProcessor:
     def __init__(self, outcome: ProcessOutcome) -> None:
         self.outcome = outcome
@@ -259,10 +286,11 @@ def test_task_processor_persists_results_before_completed_state() -> None:
             runtime=runtime,
             ingestor=FakeIngestor(),
             agent=FakeAgent(),
+            exporter=FakeExporter(repository.events),
         )
 
         assert await processor.process("task-1") == ProcessOutcome.ACK
-        assert repository.events == ["records", "state"]
+        assert repository.events == ["records", "exports", "state"]
         assert repository.states[-1].status == TaskStatus.COMPLETED
         assert repository.records[0].fields[0].field_name == FieldName.CONVERSION
         progress = await runtime.get_progress("task-1")
@@ -282,6 +310,7 @@ def test_expected_document_failure_becomes_terminal_failed_task() -> None:
             runtime=runtime,
             ingestor=FakeIngestor(error=DocumentProcessingError("OCR unavailable")),
             agent=FakeAgent(),
+            exporter=FakeExporter(repository.events),
         )
 
         assert await processor.process("task-1") == ProcessOutcome.ACK
@@ -304,6 +333,7 @@ def test_persistence_failure_is_not_acknowledged() -> None:
             runtime=runtime,
             ingestor=FakeIngestor(),
             agent=FakeAgent(),
+            exporter=FakeExporter(repository.events),
         )
         worker = TaskWorker(
             runtime=runtime,
@@ -313,6 +343,34 @@ def test_persistence_failure_is_not_acknowledged() -> None:
 
         assert await worker.run_once() == 1
         assert client.pending
+        assert repository.states == []
+
+    asyncio.run(scenario())
+
+
+def test_export_failure_is_not_acknowledged() -> None:
+    async def scenario() -> None:
+        client = FakeRedisClient()
+        runtime = RedisRuntimeStore(client)
+        await runtime.ensure_consumer_group()
+        await runtime.enqueue(make_task())
+        repository = FakeWorkerRepository()
+        processor = TaskProcessor(
+            repository=repository,
+            runtime=runtime,
+            ingestor=FakeIngestor(),
+            agent=FakeAgent(),
+            exporter=FakeExporter(repository.events, fail=True),
+        )
+        worker = TaskWorker(
+            runtime=runtime,
+            processor=processor,
+            config=WorkerConfig(consumer_name="worker-a", block_ms=0),
+        )
+
+        assert await worker.run_once() == 1
+        assert client.pending
+        assert repository.events == ["records", "exports"]
         assert repository.states == []
 
     asyncio.run(scenario())

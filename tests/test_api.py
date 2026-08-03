@@ -14,6 +14,7 @@ from chemextract.api import ApiServices, create_app
 from chemextract.core import ProjectPaths, Settings
 from chemextract.core.errors import PersistenceConflictError, RuntimeStateError
 from chemextract.database import PaperUpload, PersistedDocument
+from chemextract.exporters import export_paths
 from chemextract.runtime import TaskProgress
 from chemextract.schemas import ExperimentRecord, ExtractionTask, TaskStatus
 
@@ -244,11 +245,24 @@ class ApiTests(unittest.TestCase):
         )
         completed_results = self.client.get(f"/api/v1/tasks/{task_id}/results")
 
+        artifacts = export_paths(self.paths, task_id)
+        artifacts.directory.mkdir(parents=True, exist_ok=True)
+        artifacts.json.write_text('{"record_count": 0}', encoding="utf-8")
+        artifacts.xlsx.write_bytes(b"PK-test-workbook")
+        json_export = self.client.get(f"/api/v1/tasks/{task_id}/exports/json")
+        xlsx_export = self.client.get(f"/api/v1/tasks/{task_id}/exports/xlsx")
+
         self.assertEqual(progress.json()["stage"], "rag_index_ready")
         self.assertEqual(progress.json()["percent"], 35)
         self.assertEqual(pending_results.status_code, 409)
         self.assertEqual(completed_results.status_code, 200)
         self.assertEqual(completed_results.json()["records"], [])
+        self.assertEqual(json_export.status_code, 200)
+        self.assertEqual(json_export.headers["content-type"], "application/json")
+        self.assertIn("attachment", json_export.headers["content-disposition"])
+        self.assertEqual(xlsx_export.status_code, 200)
+        self.assertTrue(xlsx_export.content.startswith(b"PK"))
+        self.assertEqual(xlsx_export.headers["cache-control"], "private, no-store")
 
     def test_readiness_reports_dependency_failure(self) -> None:
         healthy = self.client.get("/health/ready")

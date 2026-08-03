@@ -15,6 +15,7 @@ from chemextract.database import (
     create_session_factory,
 )
 from chemextract.document import AdaptivePdfParser, LazyPaddleOcrEngine
+from chemextract.exporters import FileResultExporter
 from chemextract.rag import ChromaDefaultEmbeddingProvider, ChromaDenseIndex
 from chemextract.runtime import create_redis_runtime
 from chemextract.worker.agent_runner import LiveAgentRunner
@@ -45,6 +46,7 @@ async def run_worker(settings: Settings | None = None) -> None:
         runtime=runtime,
         ingestor=ingestor,
         agent=LiveAgentRunner(resolved),
+        exporter=FileResultExporter(paths),
     )
     consumer_name = f"{socket.gethostname()}-{os.getpid()}"
     worker = TaskWorker(

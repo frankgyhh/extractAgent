@@ -22,6 +22,8 @@ FastAPI 是系统唯一面向 Web 客户端的业务入口，但不执行 PDF �
 | `POST` | `/api/v1/tasks` | 202 | 创建并投递异步抽取任务 |
 | `GET` | `/api/v1/tasks/{task_id}` | 200 | 查询阶段、进度和提示信息 |
 | `GET` | `/api/v1/tasks/{task_id}/results` | 200 | 读取终态任务的结构化实验记录 |
+| `GET` | `/api/v1/tasks/{task_id}/exports/json` | 200 | 下载完整、可追溯的 JSON 结果 |
+| `GET` | `/api/v1/tasks/{task_id}/exports/xlsx` | 200 | 下载用于人工复核的 Excel 工作簿 |
 
 Swagger UI 位于 `/docs`，OpenAPI JSON 位于 `/openapi.json`。
 
@@ -59,7 +61,13 @@ Content-Type: application/json
 
 终态包括：`completed`、`completed_with_review`、`needs_clarification`、`unsupported` 和 `failed`。
 
-## 6. 本地启动
+## 6. 导出边界
+
+JSON 与 Excel 在 Worker 中生成，而不是在下载请求中临时计算。处理顺序为：MySQL事务保存实验、字段和证据，生成两个文件，持久化终态，最后ACK Redis消息。任何导出失败都会保留Pending消息供Worker恢复。
+
+JSON保存任务、记录、字段、证据、Schema版本与源数据指纹。Excel包含 `Experiments`、`Fields`、`Evidence` 和 `Metadata` 四个工作表，并对控制字符、超长单元格和公式注入进行处理。API只允许完成或待复核完成的任务下载，响应使用私有且不缓存的策略。
+
+## 7. 本地启动
 
 先启动 MySQL、Redis 并执行 Alembic 迁移，然后分别运行 API 和 Worker：
 

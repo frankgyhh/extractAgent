@@ -7,6 +7,7 @@ from hashlib import sha256
 from typing import Annotated, cast
 
 from fastapi import APIRouter, File, Header, HTTPException, Request, Response, UploadFile, status
+from fastapi.responses import FileResponse
 
 from chemextract.api.contracts import ApiServices
 from chemextract.api.schemas import (
@@ -18,6 +19,7 @@ from chemextract.api.schemas import (
     TaskStatusResponse,
 )
 from chemextract.api.uploads import store_pdf_upload
+from chemextract.exporters import ExportFormat, export_paths
 from chemextract.schemas import ExtractionTask, TaskStatus
 
 router = APIRouter()
@@ -206,6 +208,41 @@ async def get_task_results(task_id: str, request: Request) -> TaskResultsRespons
         paper_id=task.paper_id,
         status=task.status,
         records=records,
+    )
+
+
+@router.get(
+    "/api/v1/tasks/{task_id}/exports/{export_format}",
+    response_class=FileResponse,
+    tags=["tasks"],
+)
+async def download_task_export(
+    task_id: str,
+    export_format: ExportFormat,
+    request: Request,
+) -> FileResponse:
+    services = _services(request)
+    task = await services.repository.get_task(task_id)
+    if task is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Task not found")
+    if task.status not in {TaskStatus.COMPLETED, TaskStatus.COMPLETED_WITH_REVIEW}:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"Task status '{task.status.value}' has no downloadable result",
+        )
+    artifact = export_paths(services.paths, task_id).for_format(export_format)
+    if not artifact.is_file():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Export artifact not found")
+    media_type = (
+        "application/json"
+        if export_format == ExportFormat.JSON
+        else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    )
+    return FileResponse(
+        artifact,
+        media_type=media_type,
+        filename=f"chemextract-{task_id}-results.{export_format.value}",
+        headers={"Cache-Control": "private, no-store"},
     )
 
 

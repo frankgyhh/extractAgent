@@ -15,14 +15,17 @@ IDs, and return immediately.
    BM25 and page/table context without sharing Python memory with the Worker.
 6. Execute LangGraph + DeepSeek ReAct against the HTTP MCP Server, saving each
    graph state to a Redis checkpoint.
-7. Persist experiment records and evidence before marking the MySQL task as
-   completed. This ordering prevents a visible completed task without results.
-8. Update terminal Redis progress and ACK only after all durable writes succeed.
+7. Persist experiment records and evidence, then generate the derived JSON and
+   Excel artifacts before marking the MySQL task as completed. This prevents a
+   visible completed task without either database results or downloads.
+8. Update terminal Redis progress and ACK only after the database writes and
+   both export artifacts succeed.
 
 Expected document or Agent failures become durable `failed` tasks and are
-acknowledged. MySQL/Redis outages and unexpected crashes leave the stream entry
-pending, allowing another Worker to recover it with `XAUTOCLAIM`. A random lock
-token prevents the original and recovery Workers from processing concurrently.
+acknowledged. MySQL/Redis outages, export write failures, and unexpected crashes
+leave the stream entry pending, allowing another Worker to recover it with
+`XAUTOCLAIM`. A random lock token prevents the original and recovery Workers
+from processing concurrently.
 
 The first version assembles one experiment record per task. Multi-experiment
 segmentation is deliberately deferred until the single-record evidence chain is
