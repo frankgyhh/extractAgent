@@ -28,3 +28,7 @@ class IndexVersionMismatchError(RetrievalError):
 
 class AgentExecutionError(ChemExtractError):
     """Raised when an Agent workflow cannot reach a valid terminal state."""
+
+
+class PersistenceError(ChemExtractError):
+    """Raised when durable state violates an identity or transaction boundary."""

@@ -1,0 +1,390 @@
+"""Transactional SQLAlchemy repository for papers, tasks, results, and evidence."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from chemextract.core.errors import PersistenceError
+from chemextract.database.contracts import PaperManifest
+from chemextract.database.models import (
+    AgentEventRow,
+    DocumentChunkRow,
+    ExperimentRecordRow,
+    ExtractedFieldRow,
+    ExtractionTaskRow,
+    FieldEvidenceRow,
+    PaperRow,
+)
+from chemextract.database.session import transactional_session
+from chemextract.schemas import (
+    AgentState,
+    DocumentChunk,
+    Evidence,
+    ExperimentRecord,
+    ExtractedField,
+    ExtractionTask,
+    FieldName,
+    SourceType,
+    TaskFilter,
+    TaskStatus,
+)
+
+_TERMINAL_TASK_STATUSES = {
+    TaskStatus.COMPLETED,
+    TaskStatus.COMPLETED_WITH_REVIEW,
+    TaskStatus.NEEDS_CLARIFICATION,
+    TaskStatus.UNSUPPORTED,
+    TaskStatus.FAILED,
+}
+
+
+class SqlAlchemyRepository:
+    """Expose use-case-sized transactions instead of leaking ORM sessions upward."""
+
+    def __init__(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
+        self._session_factory = session_factory
+
+    async def upsert_document(
+        self,
+        manifest: PaperManifest,
+        chunks: list[DocumentChunk],
+    ) -> None:
+        if not chunks:
+            raise PersistenceError("A persisted paper requires at least one chunk")
+        if any(chunk.paper_id != manifest.paper_id for chunk in chunks):
+            raise PersistenceError("A document chunk belongs to another paper")
+        chunk_ids = [chunk.chunk_id for chunk in chunks]
+        if len(chunk_ids) != len(set(chunk_ids)):
+            raise PersistenceError("Document chunk IDs must be unique")
+
+        async with transactional_session(self._session_factory) as session:
+            hash_owner = await session.scalar(
+                select(PaperRow).where(PaperRow.file_sha256 == manifest.file_sha256)
+            )
+            if hash_owner is not None and hash_owner.paper_id != manifest.paper_id:
+                raise PersistenceError(f"PDF hash already belongs to paper '{hash_owner.paper_id}'")
+            paper = await session.get(PaperRow, manifest.paper_id)
+            if paper is None:
+                paper = PaperRow(
+                    paper_id=manifest.paper_id,
+                    file_name=manifest.file_name,
+                    source_path=manifest.source_path,
+                    file_sha256=manifest.file_sha256,
+                    page_count=manifest.page_count,
+                    parse_status=manifest.parse_status,
+                    index_version=manifest.index_version,
+                    warnings_json=manifest.warnings,
+                )
+                session.add(paper)
+            else:
+                paper.file_name = manifest.file_name
+                paper.source_path = manifest.source_path
+                paper.file_sha256 = manifest.file_sha256
+                paper.page_count = manifest.page_count
+                paper.parse_status = manifest.parse_status
+                paper.index_version = manifest.index_version
+                paper.warnings_json = manifest.warnings
+
+            # No ORM relationships are declared intentionally, so make the
+            # parent row visible before child chunk foreign keys are checked.
+            await session.flush()
+            for chunk in chunks:
+                row = await session.get(DocumentChunkRow, chunk.chunk_id)
+                values = _chunk_values(chunk, manifest.index_version)
+                if row is None:
+                    session.add(DocumentChunkRow(**values))
+                else:
+                    if row.paper_id != manifest.paper_id:
+                        raise PersistenceError("Chunk ID collision across papers")
+                    for name, value in values.items():
+                        setattr(row, name, value)
+
+    async def get_document_chunks(
+        self,
+        *,
+        paper_id: str,
+        index_version: str,
+    ) -> list[DocumentChunk]:
+        async with self._session_factory() as session:
+            rows = list(
+                await session.scalars(
+                    select(DocumentChunkRow)
+                    .where(
+                        DocumentChunkRow.paper_id == paper_id,
+                        DocumentChunkRow.index_version == index_version,
+                    )
+                    .order_by(DocumentChunkRow.first_page, DocumentChunkRow.chunk_id)
+                )
+            )
+        return [_chunk_from_row(row) for row in rows]
+
+    async def create_task(self, task: ExtractionTask) -> bool:
+        async with transactional_session(self._session_factory) as session:
+            if await session.get(PaperRow, task.paper_id) is None:
+                raise PersistenceError(f"Paper '{task.paper_id}' is not registered")
+            existing = await session.get(ExtractionTaskRow, task.task_id)
+            if existing is not None:
+                if _task_identity(existing) == _domain_task_identity(task):
+                    return False
+                raise PersistenceError(f"Task ID '{task.task_id}' has conflicting content")
+            session.add(
+                ExtractionTaskRow(
+                    task_id=task.task_id,
+                    paper_id=task.paper_id,
+                    instruction=task.instruction,
+                    requested_fields_json=[item.value for item in task.requested_fields],
+                    filters_json=[item.model_dump(mode="json") for item in task.filters],
+                    status=task.status.value,
+                )
+            )
+        return True
+
+    async def get_task(self, task_id: str) -> ExtractionTask | None:
+        async with self._session_factory() as session:
+            row = await session.get(ExtractionTaskRow, task_id)
+            if row is None:
+                return None
+            return ExtractionTask(
+                task_id=row.task_id,
+                paper_id=row.paper_id,
+                instruction=row.instruction,
+                status=TaskStatus(row.status),
+                requested_fields=[FieldName(value) for value in row.requested_fields_json],
+                filters=[TaskFilter.model_validate(value) for value in row.filters_json],
+            )
+
+    async def save_agent_state(self, state: AgentState) -> None:
+        async with transactional_session(self._session_factory) as session:
+            row = await session.get(ExtractionTaskRow, state.task.task_id)
+            if row is None:
+                raise PersistenceError(f"Task '{state.task.task_id}' is not registered")
+            if row.paper_id != state.task.paper_id:
+                raise PersistenceError("Agent state belongs to another paper")
+            row.plan_json = state.plan.model_dump(mode="json") if state.plan is not None else None
+            row.status = state.status.value
+            row.current_field = state.current_field.value if state.current_field else None
+            row.index_version = state.index_version
+            row.tool_call_count = state.tool_call_count
+            row.retrieval_round = state.retrieval_round
+            row.stop_reason = state.stop_reason
+            row.error = state.error
+            row.completed_at = (
+                datetime.now(UTC) if state.status in _TERMINAL_TASK_STATUSES else None
+            )
+            await session.execute(
+                delete(AgentEventRow).where(AgentEventRow.task_id == state.task.task_id)
+            )
+            session.add_all(
+                [
+                    AgentEventRow(
+                        event_id=f"{state.task.task_id}:{sequence}",
+                        task_id=state.task.task_id,
+                        sequence=sequence,
+                        step=event.step,
+                        detail=event.detail,
+                        created_at=event.created_at,
+                    )
+                    for sequence, event in enumerate(state.trace)
+                ]
+            )
+
+    async def save_experiment_records(
+        self,
+        *,
+        task_id: str,
+        records: list[ExperimentRecord],
+    ) -> None:
+        async with transactional_session(self._session_factory) as session:
+            task = await session.get(ExtractionTaskRow, task_id)
+            if task is None:
+                raise PersistenceError(f"Task '{task_id}' is not registered")
+            if any(record.paper_id != task.paper_id for record in records):
+                raise PersistenceError("An experiment record belongs to another paper")
+            record_ids = [record.experiment_id for record in records]
+            if len(record_ids) != len(set(record_ids)):
+                raise PersistenceError("Experiment IDs must be unique within a task")
+            await session.execute(
+                delete(ExperimentRecordRow).where(ExperimentRecordRow.task_id == task_id)
+            )
+            await session.flush()
+            for record in records:
+                await self._add_record(session, task_id, record)
+
+    async def get_experiment_records(self, task_id: str) -> list[ExperimentRecord]:
+        async with self._session_factory() as session:
+            record_rows = list(
+                await session.scalars(
+                    select(ExperimentRecordRow)
+                    .where(ExperimentRecordRow.task_id == task_id)
+                    .order_by(ExperimentRecordRow.experiment_id)
+                )
+            )
+            records: list[ExperimentRecord] = []
+            for record_row in record_rows:
+                field_rows = list(
+                    await session.scalars(
+                        select(ExtractedFieldRow)
+                        .where(ExtractedFieldRow.experiment_id == record_row.experiment_id)
+                        .order_by(ExtractedFieldRow.field_name)
+                    )
+                )
+                fields = [await _field_from_row(session, row) for row in field_rows]
+                records.append(
+                    ExperimentRecord(
+                        experiment_id=record_row.experiment_id,
+                        paper_id=record_row.paper_id,
+                        experiment_label=record_row.experiment_label,
+                        fields=fields,
+                        linked_local_record_ids=record_row.linked_local_record_ids_json,
+                        confidence=record_row.confidence,
+                        needs_review=record_row.needs_review,
+                    )
+                )
+            return records
+
+    @staticmethod
+    async def _add_record(
+        session: AsyncSession,
+        task_id: str,
+        record: ExperimentRecord,
+    ) -> None:
+        session.add(
+            ExperimentRecordRow(
+                experiment_id=record.experiment_id,
+                task_id=task_id,
+                paper_id=record.paper_id,
+                experiment_label=record.experiment_label,
+                confidence=record.confidence,
+                needs_review=record.needs_review,
+                linked_local_record_ids_json=record.linked_local_record_ids,
+            )
+        )
+        await session.flush()
+        for field in record.fields:
+            field_id = f"{record.experiment_id}:{field.field_name.value}"
+            value_json = field.value.model_dump(mode="json") if field.value is not None else None
+            session.add(
+                ExtractedFieldRow(
+                    field_id=field_id,
+                    experiment_id=record.experiment_id,
+                    field_name=field.field_name.value,
+                    value_kind=field.value.kind if field.value is not None else None,
+                    raw_value=field.value.raw_value if field.value is not None else None,
+                    value_json=value_json,
+                    status=field.status.value,
+                    confidence=field.confidence,
+                    extractor=field.extractor,
+                    issues_json=field.issues,
+                )
+            )
+            await session.flush()
+            for evidence in field.evidence:
+                session.add(_evidence_row(field_id, evidence))
+
+
+def _chunk_values(chunk: DocumentChunk, index_version: str) -> dict[str, object]:
+    return {
+        "chunk_id": chunk.chunk_id,
+        "paper_id": chunk.paper_id,
+        "index_version": index_version,
+        "first_page": min(chunk.pages),
+        "pages_json": chunk.pages,
+        "source_type": chunk.source_type.value,
+        "content": chunk.content,
+        "section": chunk.section,
+        "table_id": chunk.table_id,
+        "block_ids_json": chunk.block_ids,
+        "chunk_metadata_json": chunk.metadata,
+    }
+
+
+def _chunk_from_row(row: DocumentChunkRow) -> DocumentChunk:
+    return DocumentChunk(
+        chunk_id=row.chunk_id,
+        paper_id=row.paper_id,
+        pages=row.pages_json,
+        source_type=SourceType(row.source_type),
+        content=row.content,
+        section=row.section,
+        table_id=row.table_id,
+        block_ids=row.block_ids_json,
+        metadata=row.chunk_metadata_json,
+    )
+
+
+def _task_identity(row: ExtractionTaskRow) -> dict[str, object]:
+    return {
+        "task_id": row.task_id,
+        "paper_id": row.paper_id,
+        "instruction": row.instruction,
+        "requested_fields": row.requested_fields_json,
+        "filters": row.filters_json,
+    }
+
+
+def _domain_task_identity(task: ExtractionTask) -> dict[str, object]:
+    return {
+        "task_id": task.task_id,
+        "paper_id": task.paper_id,
+        "instruction": task.instruction,
+        "requested_fields": [item.value for item in task.requested_fields],
+        "filters": [item.model_dump(mode="json") for item in task.filters],
+    }
+
+
+def _evidence_row(field_id: str, evidence: Evidence) -> FieldEvidenceRow:
+    return FieldEvidenceRow(
+        evidence_row_id=f"{field_id}:{evidence.evidence_id}",
+        evidence_id=evidence.evidence_id,
+        field_id=field_id,
+        paper_id=evidence.paper_id,
+        chunk_id=evidence.chunk_id,
+        page=evidence.page,
+        source_type=evidence.source_type.value,
+        evidence_text=evidence.evidence_text,
+        confidence=evidence.confidence,
+        parser=evidence.parser,
+        table_id=evidence.table_id,
+        bbox_json=evidence.bbox.model_dump(mode="json") if evidence.bbox else None,
+    )
+
+
+async def _field_from_row(
+    session: AsyncSession,
+    row: ExtractedFieldRow,
+) -> ExtractedField:
+    evidence_rows = list(
+        await session.scalars(
+            select(FieldEvidenceRow)
+            .where(FieldEvidenceRow.field_id == row.field_id)
+            .order_by(FieldEvidenceRow.evidence_row_id)
+        )
+    )
+    return ExtractedField.model_validate(
+        {
+            "field_name": row.field_name,
+            "value": row.value_json,
+            "status": row.status,
+            "evidence": [
+                {
+                    "evidence_id": evidence.evidence_id,
+                    "paper_id": evidence.paper_id,
+                    "chunk_id": evidence.chunk_id,
+                    "page": evidence.page,
+                    "source_type": evidence.source_type,
+                    "evidence_text": evidence.evidence_text,
+                    "confidence": evidence.confidence,
+                    "parser": evidence.parser,
+                    "table_id": evidence.table_id,
+                    "bbox": evidence.bbox_json,
+                }
+                for evidence in evidence_rows
+            ],
+            "confidence": row.confidence,
+            "issues": row.issues_json,
+            "extractor": row.extractor,
+        }
+    )
