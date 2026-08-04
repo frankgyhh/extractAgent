@@ -23,7 +23,18 @@ Pydantic模型是DeepSeek、LangGraph、MCP、RAG、API和MySQL之间的统一�
 - `needs_review`：允许保留候选值和冲突证据，由用户审核。
 - `extraction_failed`：不得包含候选值，表示文档或工具执行失败。
 
-每条Evidence必须包含`paper_id`、`chunk_id`、页码、来源类型和原文。ExperimentRecord会拒绝属于其他论文的证据。
+每条Evidence必须包含`paper_id`、`chunk_id`、页码、来源类型和原文。表格证据由 MCP 校验层根据索引中的 Chunk 元数据补充可信的`table_id`、`row_start`和`row_end`，不接受模型伪造行范围。ExperimentRecord会拒绝属于其他论文的证据。
+
+## 催化实验记录 V2
+
+`catalyst`是催化实验记录的强制身份字段。V2 记录必须包含一个已抽取且有证据的催化剂，并由该证据建立`ExperimentAnchor`：
+
+- 表格来源：锚点为`table_id + row_start/row_end`，其他字段必须来自同一行范围；
+- 正文/OCR来源：锚点为催化剂证据所在页，其他字段必须处于该页面边界；
+- 无法证明与锚点属于同一实验的候选字段进入`unlinked_fields`并触发`needs_review`；
+- `record_evidence`保存去重后的整条记录证据，`relationship_issues`解释关联失败原因。
+
+当前版本每个任务生成一条有证据锚点的实验记录；多催化剂、多实验批量分段属于后续扩展，不能把不同表格行静默拼成一条记录。
 
 ## 示例
 

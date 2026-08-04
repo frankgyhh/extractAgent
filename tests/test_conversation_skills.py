@@ -1,8 +1,13 @@
 # ruff: noqa: RUF001
 """Conversation skill routing stays deterministic and capability-bounded."""
 
+from chemextract.api.routes import _resolve_draft_fields
 from chemextract.conversation import (
+    DEFAULT_EXTRACTION_FIELDS,
+    ConversationAnalysis,
     ConversationIntent,
+    ConversationState,
+    ExtractionRequestDraft,
     build_capability_reply,
     detect_mentioned_fields,
     route_skill,
@@ -53,3 +58,23 @@ def test_continue_routes_to_task_resume_when_a_task_exists() -> None:
 
     assert decision.intent == ConversationIntent.RESUME
     assert decision.skill == "task_resume"
+
+
+def test_default_profile_requires_catalyst_and_does_not_invent_yield() -> None:
+    assert FieldName.CATALYST in DEFAULT_EXTRACTION_FIELDS
+    assert FieldName.YIELD not in DEFAULT_EXTRACTION_FIELDS
+    assert {FieldName.LHSV, FieldName.WHSV, FieldName.GHSV}.issubset(DEFAULT_EXTRACTION_FIELDS)
+
+
+def test_broad_new_request_does_not_reuse_stale_narrow_draft() -> None:
+    stale = ExtractionRequestDraft(
+        instruction="只抽取催化剂和产率",
+        requested_fields=[FieldName.CATALYST, FieldName.YIELD],
+    )
+    state = ConversationState(session_id="session-123", draft=stale)
+    analysis = ConversationAnalysis(intent=ConversationIntent.EXTRACTION)
+
+    fields, uses_default = _resolve_draft_fields(analysis, state, "抽取完整实验记录")
+
+    assert fields == list(DEFAULT_EXTRACTION_FIELDS)
+    assert uses_default is True

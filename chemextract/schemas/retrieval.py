@@ -34,6 +34,9 @@ class RetrievalRequest(StrictSchema):
     top_k: int = Field(default=5, ge=1, le=50)
     pages: list[int] = Field(default_factory=list)
     source_types: list[SourceType] = Field(default_factory=list)
+    table_id: str | None = Field(default=None, min_length=1)
+    row_start: int | None = Field(default=None, ge=0)
+    row_end: int | None = Field(default=None, ge=0)
     index_version: str | None = Field(default=None, min_length=1)
 
     @model_validator(mode="after")
@@ -44,6 +47,13 @@ class RetrievalRequest(StrictSchema):
             raise ValueError("Page filters must be unique")
         if len(self.source_types) != len(set(self.source_types)):
             raise ValueError("Source filters must be unique")
+        if (self.row_start is None) != (self.row_end is None):
+            raise ValueError("Row filters must be provided together")
+        if self.row_start is not None and self.row_end is not None:
+            if self.table_id is None:
+                raise ValueError("Row filters require table_id")
+            if self.row_start > self.row_end:
+                raise ValueError("row_start cannot exceed row_end")
         return self
 
 
@@ -85,8 +95,22 @@ class TableContextRequest(StrictSchema):
 
     paper_id: str = Field(min_length=1)
     table_id: str = Field(min_length=1)
+    row_start: int | None = Field(default=None, ge=0)
+    row_end: int | None = Field(default=None, ge=0)
     max_chunks: int = Field(default=50, ge=1, le=50)
     index_version: str | None = Field(default=None, min_length=1)
+
+    @model_validator(mode="after")
+    def row_range_is_valid(self) -> TableContextRequest:
+        if (self.row_start is None) != (self.row_end is None):
+            raise ValueError("Table context row filters must be provided together")
+        if (
+            self.row_start is not None
+            and self.row_end is not None
+            and self.row_start > self.row_end
+        ):
+            raise ValueError("row_start cannot exceed row_end")
+        return self
 
 
 class ContextBundle(StrictSchema):

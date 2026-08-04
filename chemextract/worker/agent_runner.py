@@ -6,7 +6,7 @@ from collections.abc import Awaitable, Callable
 
 from langchain_mcp_adapters.client import MultiServerMCPClient
 
-from chemextract.agent import FieldReActRunner, McpToolSet, build_workflow
+from chemextract.agent import FieldReActRunner, McpToolSet, ReActBudget, build_workflow
 from chemextract.agent.runtime import build_deepseek_chat_model
 from chemextract.core.errors import AgentExecutionError
 from chemextract.core.settings import Settings
@@ -44,8 +44,13 @@ class LiveAgentRunner:
                 field_runner=FieldReActRunner(
                     model=build_deepseek_chat_model(self._settings),
                     tools=tools,
+                    budget=ReActBudget(
+                        max_mcp_tool_calls=(self._settings.agent_max_mcp_tool_calls_per_field),
+                        max_model_turns=self._settings.agent_max_model_turns_per_field,
+                    ),
                 ),
                 tools=tools,
+                max_parallel_fields=self._settings.agent_max_parallel_fields,
             )
             latest: AgentState | None = None
             async for raw_state in workflow.astream(initial_state, stream_mode="values"):

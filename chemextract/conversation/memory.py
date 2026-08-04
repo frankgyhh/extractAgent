@@ -30,18 +30,15 @@ class ConversationStage(StrEnum):
 
 DEFAULT_EXTRACTION_FIELDS: tuple[FieldName, ...] = (
     FieldName.EXPERIMENT_LABEL,
-    FieldName.REACTANT,
-    FieldName.PRODUCT,
     FieldName.CATALYST,
     FieldName.CATALYST_CHARGE,
-    FieldName.METAL_LOADING,
-    FieldName.SOLVENT,
-    FieldName.REACTION_TIME,
     FieldName.TEMPERATURE,
     FieldName.PRESSURE,
     FieldName.GAS_COMPOSITION,
     FieldName.FLOW_RATE,
-    FieldName.YIELD,
+    FieldName.LHSV,
+    FieldName.WHSV,
+    FieldName.GHSV,
     FieldName.CONVERSION,
     FieldName.SELECTIVITY,
 )

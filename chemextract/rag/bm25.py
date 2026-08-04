@@ -112,6 +112,14 @@ class BM25Index:
                 continue
             if allowed_sources and chunk.source_type not in allowed_sources:
                 continue
+            if request.table_id is not None and chunk.table_id != request.table_id:
+                continue
+            if request.row_start is not None and not _overlaps_requested_rows(
+                chunk,
+                request.row_start,
+                request.row_end,
+            ):
+                continue
             score = self._score_document(
                 query_terms=query_terms,
                 term_frequency=frequency,
@@ -172,3 +180,16 @@ class BM25Index:
             denominator = frequency + self._k1 * length_normalization
             score += query_frequency * inverse_document_frequency * numerator / denominator
         return score
+
+
+def _overlaps_requested_rows(
+    chunk: DocumentChunk,
+    row_start: int,
+    row_end: int | None,
+) -> bool:
+    chunk_start = chunk.metadata.get("row_start")
+    chunk_end = chunk.metadata.get("row_end")
+    if not isinstance(chunk_start, int) or not isinstance(chunk_end, int):
+        return False
+    requested_end = row_end if row_end is not None else row_start
+    return not (chunk_end < row_start or chunk_start > requested_end)

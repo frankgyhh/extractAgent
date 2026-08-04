@@ -21,7 +21,20 @@ class Evidence(StrictSchema):
     confidence: float | None = Field(default=None, ge=0, le=1)
     parser: str | None = None
     table_id: str | None = None
+    row_start: int | None = Field(default=None, ge=0)
+    row_end: int | None = Field(default=None, ge=0)
     bbox: BoundingBox | None = None
+
+    @model_validator(mode="after")
+    def validate_table_row_boundary(self) -> Evidence:
+        if (self.row_start is None) != (self.row_end is None):
+            raise ValueError("Evidence row_start and row_end must be provided together")
+        if self.row_start is not None and self.row_end is not None:
+            if self.row_start > self.row_end:
+                raise ValueError("Evidence row_start cannot exceed row_end")
+            if self.source_type != SourceType.TABLE or self.table_id is None:
+                raise ValueError("Evidence row boundaries require a table source and table_id")
+        return self
 
 
 class ExtractedField(StrictSchema):

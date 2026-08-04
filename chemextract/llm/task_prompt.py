@@ -40,6 +40,8 @@ SECURITY AND CAPABILITY RULES:
    abbreviations, column names, or units useful for BM25.
 6. preferred_sources may contain only text, table, table_like_text, or ocr_text.
 7. Return exactly one JSON object matching OUTPUT_SCHEMA. Do not add markdown.
+8. Catalyst is a mandatory identity field for every final record in this catalytic-
+   literature project. Always include catalyst in field_plans.
 
 SUPPORTED_FIELDS:
 {json.dumps(capabilities, ensure_ascii=False, indent=2)}

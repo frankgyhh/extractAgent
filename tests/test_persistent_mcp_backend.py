@@ -9,7 +9,7 @@ from mcp.shared.memory import create_connected_server_and_client_session
 from chemextract.database import PaperManifest, PaperUpload, PersistedDocument
 from chemextract.mcp_server import create_mcp_server
 from chemextract.rag import DocumentChunker
-from chemextract.schemas import DocumentChunk, ParsedDocument
+from chemextract.schemas import DocumentChunk, ParsedDocument, RetrievalHit, RetrievalRequest
 from chemextract.services import PersistentChemExtractTools
 from tests.test_mcp_tools import make_backend, make_document
 
@@ -55,6 +55,30 @@ class FakeSnapshotRepository:
         self.writes += 1
 
 
+class FakeRetrievalCache:
+    def __init__(self) -> None:
+        self.entries: dict[str, list[RetrievalHit]] = {}
+        self.hits = 0
+        self.writes = 0
+
+    async def get_retrieval_cache(
+        self,
+        request: RetrievalRequest,
+    ) -> list[RetrievalHit] | None:
+        cached = self.entries.get(request.model_dump_json())
+        if cached is not None:
+            self.hits += 1
+        return cached
+
+    async def save_retrieval_cache(
+        self,
+        request: RetrievalRequest,
+        hits: list[RetrievalHit],
+    ) -> None:
+        self.entries[request.model_dump_json()] = hits
+        self.writes += 1
+
+
 def test_async_mcp_backend_hydrates_and_persists_ocr_updates() -> None:
     async def scenario() -> None:
         repository = FakeSnapshotRepository()
@@ -90,5 +114,29 @@ def test_async_mcp_backend_hydrates_and_persists_ocr_updates() -> None:
         assert repository.reads >= 3
         assert repository.writes == 1
         assert repository.persisted.manifest.index_version != "v1"
+
+    asyncio.run(scenario())
+
+
+def test_versioned_searches_reuse_retrieval_cache() -> None:
+    async def scenario() -> None:
+        cache = FakeRetrievalCache()
+        backend = PersistentChemExtractTools(
+            repository=FakeSnapshotRepository(),
+            backend=make_backend(),
+            retrieval_cache=cache,
+        )
+        request = RetrievalRequest(
+            paper_id="paper-1",
+            query="Ru/C conversion",
+            index_version="v1",
+        )
+
+        first = await backend.search_evidence(request)
+        second = await backend.search_evidence(request)
+
+        assert first == second
+        assert cache.writes == 1
+        assert cache.hits == 1
 
     asyncio.run(scenario())

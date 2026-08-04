@@ -17,7 +17,7 @@ from chemextract.schemas.enums import (
     TaskStatus,
 )
 from chemextract.schemas.evidence import Evidence, ExtractedField
-from chemextract.schemas.experiment import ExperimentRecord
+from chemextract.schemas.experiment import ExperimentAnchor, ExperimentRecord
 from chemextract.schemas.fields import (
     FIELD_REGISTRY,
     FieldDefinition,
@@ -68,6 +68,7 @@ __all__ = [
     "DocumentChunk",
     "DocumentInspection",
     "Evidence",
+    "ExperimentAnchor",
     "ExperimentRecord",
     "ExtractedField",
     "ExtractionTask",

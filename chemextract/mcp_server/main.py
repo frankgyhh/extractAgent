@@ -21,6 +21,7 @@ from chemextract.rag import (
     HybridRetriever,
     create_chroma_client,
 )
+from chemextract.runtime import create_redis_runtime
 from chemextract.services import InMemoryChemExtractTools, PersistentChemExtractTools
 
 
@@ -64,6 +65,7 @@ def build_persistent_backend(
     return PersistentChemExtractTools(
         repository=repository,
         backend=build_local_backend(resolved),
+        retrieval_cache=create_redis_runtime(resolved),
     )
 
 

@@ -282,9 +282,7 @@ async def send_agent_message(
 
     if analysis.intent == ConversationIntent.CAPABILITIES:
         attachment_note = (
-            "\n\n当前 PDF 已绑定到会话，但我还没有启动抽取任务。"
-            if paper_id is not None
-            else ""
+            "\n\n当前 PDF 已绑定到会话，但我还没有启动抽取任务。" if paper_id is not None else ""
         )
         return await _finish_conversation_turn(
             services,
@@ -295,7 +293,7 @@ async def send_agent_message(
             build_capability_reply() + attachment_note,
             suggestions=[
                 "按默认字段生成抽取计划",
-                "只抽取催化剂、温度和产率",
+                "只抽取催化剂、温度、转化率和选择性",
             ],
         )
 
@@ -571,9 +569,17 @@ async def _reconcile_conversation_task_state(
     state: ConversationState,
     task: ExtractionTask,
 ) -> ConversationState:
-    """Project durable task failure into resumable conversation memory."""
+    """Project durable task terminal state into resumable conversation memory."""
 
-    if task.status != TaskStatus.FAILED:
+    stage_by_status = {
+        TaskStatus.COMPLETED: ConversationStage.COMPLETED,
+        TaskStatus.COMPLETED_WITH_REVIEW: ConversationStage.NEEDS_REVIEW,
+        TaskStatus.NEEDS_CLARIFICATION: ConversationStage.NEEDS_REVIEW,
+        TaskStatus.UNSUPPORTED: ConversationStage.NEEDS_REVIEW,
+        TaskStatus.FAILED: ConversationStage.RETRYABLE_FAILED,
+    }
+    target_stage = stage_by_status.get(task.status)
+    if target_stage is None:
         return state
     confirmed_plan = state.last_confirmed_plan or ExtractionRequestDraft(
         instruction=task.instruction,
@@ -583,7 +589,7 @@ async def _reconcile_conversation_task_state(
     )
     reconciled = state.model_copy(
         update={
-            "stage": ConversationStage.RETRYABLE_FAILED,
+            "stage": target_stage,
             "active_paper_id": task.paper_id,
             "active_task_id": task.task_id,
             "last_confirmed_plan": confirmed_plan,
@@ -600,9 +606,8 @@ async def _analyze_conversation(
     state: ConversationState,
 ) -> ConversationAnalysis:
     safe_fallback = fallback_analysis(message=message, state=state)
-    explicit_capability_question = (
-        safe_fallback.intent == ConversationIntent.CAPABILITIES
-        and any(term in message.casefold() for term in ("字段", "参数", "能做什么", "支持什么"))
+    explicit_capability_question = safe_fallback.intent == ConversationIntent.CAPABILITIES and any(
+        term in message.casefold() for term in ("字段", "参数", "能做什么", "支持什么")
     )
     deterministic_control_intents = {
         ConversationIntent.RESUME,
@@ -633,6 +638,22 @@ def _resolve_draft_fields(
     requested = list(dict.fromkeys(analysis.requested_fields))
     previous = state.draft
     normalized = message.casefold()
+    broad_default_request = any(
+        term in normalized
+        for term in (
+            "默认字段",
+            "默认参数",
+            "全部字段",
+            "所有字段",
+            "全部参数",
+            "所有参数",
+            "相关反应参数",
+            "完整实验记录",
+        )
+    )
+    explicit_previous_request = any(
+        term in normalized for term in ("沿用", "之前", "刚才", "和上次一样", "继续这个计划")
+    )
     if previous is not None and requested:
         if any(term in normalized for term in ("增加", "加上", "还要", "补充")):
             return list(dict.fromkeys([*previous.requested_fields, *requested])), False
@@ -642,8 +663,13 @@ def _resolve_draft_fields(
         return requested, False
     if requested:
         return requested, False
-    if previous is not None:
+    if broad_default_request:
+        return list(DEFAULT_EXTRACTION_FIELDS), True
+    if previous is not None and explicit_previous_request:
         return previous.requested_fields, previous.uses_default_fields
+    if previous is not None:
+        # A new ambiguous request must not silently reuse a stale field list.
+        return list(DEFAULT_EXTRACTION_FIELDS), True
     return list(DEFAULT_EXTRACTION_FIELDS), True
 
 

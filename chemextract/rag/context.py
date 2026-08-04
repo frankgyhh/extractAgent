@@ -108,7 +108,15 @@ class ChunkContextCatalog:
         """Return all ordered chunks for one table, subject to an explicit limit."""
 
         index = self._get_index(request.paper_id, request.index_version)
-        matches = [chunk for chunk in index.chunks if chunk.table_id == request.table_id]
+        matches = [
+            chunk
+            for chunk in index.chunks
+            if chunk.table_id == request.table_id
+            and (
+                request.row_start is None
+                or _overlaps_requested_rows(chunk, request.row_start, request.row_end)
+            )
+        ]
         return self._bundle(
             paper_id=request.paper_id,
             index_version=index.version,
@@ -180,3 +188,16 @@ class ChunkContextCatalog:
             total_chunks=len(matches),
             truncated=len(matches) > len(selected),
         )
+
+
+def _overlaps_requested_rows(
+    chunk: DocumentChunk,
+    row_start: int,
+    row_end: int | None,
+) -> bool:
+    chunk_start = chunk.metadata.get("row_start")
+    chunk_end = chunk.metadata.get("row_end")
+    if not isinstance(chunk_start, int) or not isinstance(chunk_end, int):
+        return False
+    requested_end = row_end if row_end is not None else row_start
+    return not (chunk_end < row_start or chunk_start > requested_end)

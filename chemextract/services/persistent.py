@@ -19,6 +19,7 @@ from chemextract.schemas import (
     OcrPageResult,
     PageContextRequest,
     ParsedDocument,
+    RetrievalHit,
     RetrievalRequest,
     SearchEvidenceResult,
     TableContextRequest,
@@ -37,6 +38,19 @@ class DocumentSnapshotRepository(Protocol):
     ) -> None: ...
 
 
+class RetrievalCache(Protocol):
+    async def get_retrieval_cache(
+        self,
+        request: RetrievalRequest,
+    ) -> list[RetrievalHit] | None: ...
+
+    async def save_retrieval_cache(
+        self,
+        request: RetrievalRequest,
+        hits: list[RetrievalHit],
+    ) -> None: ...
+
+
 class PersistentChemExtractTools:
     """Hydrate deterministic tool state from MySQL when a paper is first used."""
 
@@ -45,9 +59,11 @@ class PersistentChemExtractTools:
         *,
         repository: DocumentSnapshotRepository,
         backend: InMemoryChemExtractTools,
+        retrieval_cache: RetrievalCache | None = None,
     ) -> None:
         self._repository = repository
         self._backend = backend
+        self._retrieval_cache = retrieval_cache
         self._loaded_versions: dict[str, str] = {}
         self._load_lock = asyncio.Lock()
 
@@ -57,7 +73,19 @@ class PersistentChemExtractTools:
 
     async def search_evidence(self, request: RetrievalRequest) -> SearchEvidenceResult:
         await self._ensure_loaded(request.paper_id)
-        return await asyncio.to_thread(self._backend.search_evidence, request)
+        if self._retrieval_cache is not None and request.index_version is not None:
+            cached = await self._retrieval_cache.get_retrieval_cache(request)
+            if cached is not None:
+                return SearchEvidenceResult(
+                    paper_id=request.paper_id,
+                    query=request.query,
+                    index_version=request.index_version,
+                    hits=cached,
+                )
+        result = await asyncio.to_thread(self._backend.search_evidence, request)
+        if self._retrieval_cache is not None and request.index_version is not None:
+            await self._retrieval_cache.save_retrieval_cache(request, result.hits)
+        return result
 
     async def get_page_context(self, request: PageContextRequest) -> ContextBundle:
         await self._ensure_loaded(request.paper_id)

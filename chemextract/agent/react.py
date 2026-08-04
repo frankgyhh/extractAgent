@@ -14,10 +14,12 @@ from chemextract.agent.mcp_tools import McpToolSet
 from chemextract.agent.prompts import REACT_SYSTEM_PROMPT, build_field_request
 from chemextract.core.errors import AgentExecutionError
 from chemextract.schemas import (
+    ExperimentAnchor,
     ExtractedField,
     ExtractionTask,
     FieldPlan,
     FieldStatus,
+    SourceType,
 )
 from chemextract.schemas.base import StrictSchema
 
@@ -83,14 +85,17 @@ class FieldReActRunner:
         task: ExtractionTask,
         field_plan: FieldPlan,
         index_version: str | None = None,
+        anchor: ExperimentAnchor | None = None,
     ) -> FieldRunResult:
         messages: list[BaseMessage] = [
             SystemMessage(content=REACT_SYSTEM_PROMPT),
-            HumanMessage(content=build_field_request(task=task, field_plan=field_plan)),
+            HumanMessage(
+                content=build_field_request(task=task, field_plan=field_plan, anchor=anchor)
+            ),
         ]
         tool_calls = 0
         searches = 0
-        inspected = False
+        inspected = anchor is not None
         current_version = index_version
         validated_fields: list[ExtractedField] = []
         events: list[str] = []
@@ -162,6 +167,7 @@ class FieldReActRunner:
                     arguments=arguments,
                     paper_id=task.paper_id,
                     index_version=current_version,
+                    anchor=anchor,
                 )
                 if identity_error is not None:
                     messages.append(
@@ -202,7 +208,23 @@ class FieldReActRunner:
                 if name == "validate_field" and result.get("valid") is True:
                     validated = result.get("validated_field")
                     if isinstance(validated, dict):
-                        validated_fields.append(ExtractedField.model_validate(validated))
+                        validated_field = ExtractedField.model_validate(validated)
+                        if anchor is not None and not any(
+                            anchor.matches(evidence) for evidence in validated_field.evidence
+                        ):
+                            result = {
+                                **result,
+                                "valid": False,
+                                "validated_field": None,
+                                "issues": [
+                                    *result.get("issues", []),
+                                    "Evidence is outside the catalyst-established "
+                                    "experiment anchor",
+                                ],
+                            }
+                            events.append("anchor_rejected:validate_field")
+                        else:
+                            validated_fields.append(validated_field)
                 messages.append(
                     ToolMessage(
                         content=json.dumps(result, ensure_ascii=False),
@@ -241,6 +263,7 @@ def _bind_tool_identity(
     arguments: dict[str, Any],
     paper_id: str,
     index_version: str | None,
+    anchor: ExperimentAnchor | None = None,
 ) -> tuple[dict[str, Any], str | None]:
     supplied_paper = arguments.get("paper_id")
     if supplied_paper is not None and supplied_paper != paper_id:
@@ -251,6 +274,26 @@ def _bind_tool_identity(
         if supplied_version is not None and supplied_version != index_version:
             return arguments, "index_version cannot be changed by the model"
         safe["index_version"] = index_version
+    if anchor is not None:
+        if name == "search_evidence":
+            safe["pages"] = anchor.pages
+            if anchor.table_id is not None:
+                safe["source_types"] = [SourceType.TABLE.value]
+                safe["table_id"] = anchor.table_id
+                safe["row_start"] = anchor.row_start
+                safe["row_end"] = anchor.row_end
+        elif name == "get_page_context":
+            if anchor.table_id is not None:
+                return arguments, "use table context for a table-anchored experiment"
+            requested_page = safe.get("page")
+            if requested_page not in anchor.pages:
+                return arguments, "page context must stay inside the experiment anchor"
+            safe["radius"] = 0
+        elif name == "get_table_context":
+            if anchor.table_id is None or safe.get("table_id") != anchor.table_id:
+                return arguments, "table context must match the experiment anchor"
+            safe["row_start"] = anchor.row_start
+            safe["row_end"] = anchor.row_end
     return safe, None
 
 

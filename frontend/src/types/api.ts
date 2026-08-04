@@ -142,6 +142,8 @@ export interface Evidence {
   confidence: number | null
   parser: string | null
   table_id: string | null
+  row_start?: number | null
+  row_end?: number | null
   bbox: BoundingBox | null
 }
 
@@ -155,11 +157,26 @@ export interface ExtractedField {
   extractor: string | null
 }
 
+export interface ExperimentAnchor {
+  anchor_id: string
+  source_type: SourceType
+  pages: number[]
+  catalyst_evidence_id: string
+  table_id: string | null
+  row_start?: number | null
+  row_end?: number | null
+}
+
 export interface ExperimentRecord {
+  schema_version?: '1.0' | '2.0'
   experiment_id: string
   paper_id: string
   experiment_label: string | null
+  anchor?: ExperimentAnchor | null
   fields: ExtractedField[]
+  unlinked_fields?: ExtractedField[]
+  record_evidence?: Evidence[]
+  relationship_issues?: string[]
   linked_local_record_ids: string[]
   confidence: number | null
   needs_review: boolean

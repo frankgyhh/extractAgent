@@ -41,6 +41,24 @@ class Settings(BaseSettings):
         default="deepseek-v4-flash",
         validation_alias="DEEPSEEK_MODEL",
     )
+    agent_max_parallel_fields: int = Field(
+        default=3,
+        validation_alias="AGENT_MAX_PARALLEL_FIELDS",
+        ge=1,
+        le=8,
+    )
+    agent_max_mcp_tool_calls_per_field: int = Field(
+        default=8,
+        validation_alias="AGENT_MAX_MCP_TOOL_CALLS_PER_FIELD",
+        ge=1,
+        le=20,
+    )
+    agent_max_model_turns_per_field: int = Field(
+        default=12,
+        validation_alias="AGENT_MAX_MODEL_TURNS_PER_FIELD",
+        ge=1,
+        le=30,
+    )
 
     mcp_server_url: str = Field(
         default="http://mcp-server:8001/mcp",

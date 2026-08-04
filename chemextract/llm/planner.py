@@ -60,16 +60,25 @@ class TaskPlanner:
             draft = TaskPlanDraft.model_validate(raw_plan)
             field_plans = {plan.field_name: plan for plan in draft.field_plans}
             filters = self._merge_filters(task.filters, draft.filters)
-            required_fields = [*task.requested_fields, *(item.field_name for item in filters)]
+            required_fields = [
+                FieldName.CATALYST,
+                *task.requested_fields,
+                *(item.field_name for item in filters),
+            ]
             for field_name in required_fields:
                 field_plans.setdefault(field_name, self._fallback_field_plan(field_name))
+
+            ordered_plans = sorted(
+                field_plans.values(),
+                key=lambda plan: (plan.field_name != FieldName.CATALYST,),
+            )
 
             supported_names = set(field_plans)
             unsupported = self._clean_unsupported(draft.unsupported_fields, supported_names)
             return TaskPlan(
                 task_id=task.task_id,
                 paper_id=task.paper_id,
-                field_plans=list(field_plans.values()),
+                field_plans=ordered_plans,
                 filters=filters,
                 unsupported_fields=unsupported,
                 needs_clarification=draft.needs_clarification,

@@ -116,10 +116,12 @@ class DocumentChunkerTests(unittest.TestCase):
 
         chunks = DocumentChunker().chunk(blocks)
 
-        self.assertEqual(len(chunks), 1)
+        self.assertEqual(len(chunks), 2)
         self.assertIn("Ru/C | 453 | 87.2", chunks[0].content)
         self.assertEqual(chunks[0].metadata["parser"], "test-parser")
         self.assertEqual(chunks[0].metadata["header_block_ids"], "")
+        self.assertEqual(chunks[0].metadata["row_start"], 1)
+        self.assertEqual(chunks[0].metadata["row_end"], 1)
 
     def test_ocr_lines_follow_page_coordinates_and_keep_confidence(self) -> None:
         blocks = [

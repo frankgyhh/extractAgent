@@ -165,3 +165,24 @@ class HybridRetriever:
                 raise RetrievalError(f"{expected_retriever.value} ignored the page filter")
             if allowed_sources and hit.chunk.source_type not in allowed_sources:
                 raise RetrievalError(f"{expected_retriever.value} ignored the source filter")
+            if request.table_id is not None and hit.chunk.table_id != request.table_id:
+                raise RetrievalError(f"{expected_retriever.value} ignored the table filter")
+            if request.row_start is not None and not _overlaps_requested_rows(
+                hit.chunk,
+                request.row_start,
+                request.row_end,
+            ):
+                raise RetrievalError(f"{expected_retriever.value} ignored the row filter")
+
+
+def _overlaps_requested_rows(
+    chunk: DocumentChunk,
+    row_start: int,
+    row_end: int | None,
+) -> bool:
+    chunk_start = chunk.metadata.get("row_start")
+    chunk_end = chunk.metadata.get("row_end")
+    if not isinstance(chunk_start, int) or not isinstance(chunk_end, int):
+        return False
+    requested_end = row_end if row_end is not None else row_start
+    return not (chunk_end < row_start or chunk_start > requested_end)

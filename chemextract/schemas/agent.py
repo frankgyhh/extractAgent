@@ -9,6 +9,7 @@ from pydantic import Field, model_validator
 from chemextract.schemas.base import StrictSchema
 from chemextract.schemas.enums import TaskStatus
 from chemextract.schemas.evidence import Evidence, ExtractedField
+from chemextract.schemas.experiment import ExperimentAnchor
 from chemextract.schemas.fields import FieldName
 from chemextract.schemas.task import ExtractionTask, TaskPlan
 
@@ -25,6 +26,7 @@ class AgentState(StrictSchema):
     status: TaskStatus = TaskStatus.QUEUED
     index_version: str | None = Field(default=None, min_length=1)
     current_field: FieldName | None = None
+    experiment_anchor: ExperimentAnchor | None = None
     retrieved_evidence: list[Evidence] = Field(default_factory=list)
     extracted_fields: list[ExtractedField] = Field(default_factory=list)
     visited_chunk_ids: list[str] = Field(default_factory=list)

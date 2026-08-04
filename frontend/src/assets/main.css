@@ -830,6 +830,37 @@ textarea:focus {
   font-size: 10px;
 }
 
+.record-anchor,
+.relationship-warning,
+.unlinked-fields {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 10px 20px;
+  border-top: 1px solid var(--line);
+  font-size: 10px;
+}
+.record-anchor {
+  color: var(--muted);
+  background: #f5f8f4;
+}
+.record-anchor code {
+  margin-left: auto;
+  color: var(--green);
+  font-size: 9px;
+}
+.relationship-warning,
+.unlinked-fields {
+  align-items: flex-start;
+  flex-direction: column;
+  color: #84591f;
+  background: #fff8ec;
+}
+.relationship-warning span,
+.unlinked-fields span {
+  font-size: 9px;
+}
+
 .field-row + .field-row {
   border-top: 1px solid var(--line);
 }

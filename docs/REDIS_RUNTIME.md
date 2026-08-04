@@ -21,6 +21,10 @@ Lock refresh and release compare the random owner token inside a Lua script.
 This prevents a slow worker from deleting a lease that expired and was later
 acquired by another worker.
 
+The MCP backend reads and writes the RAG cache only for requests carrying an
+explicit `index_version`. The version participates in the request hash, so OCR
+or re-indexing cannot return stale evidence from an older paper snapshot.
+
 ## Lifetime rules
 
 Progress and checkpoints default to seven days, retrieval cache entries to 15

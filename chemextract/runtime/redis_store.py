@@ -143,6 +143,12 @@ class RedisRuntimeStore:
     def queue_key(self) -> str:
         return f"{self._namespace}:tasks"
 
+    @property
+    def lock_refresh_interval_seconds(self) -> float:
+        """Refresh often enough for short test leases without noisy production traffic."""
+
+        return max(1.0, min(float(self._lock_ttl_seconds) / 3.0, 30.0))
+
     async def ping(self) -> None:
         await self._call(self._client.ping(), "ping Redis")
 

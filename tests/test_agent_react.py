@@ -36,6 +36,7 @@ from chemextract.schemas import (
     SourceType,
     TaskPlan,
     TaskStatus,
+    TextValue,
 )
 from tests.test_mcp_tools import make_backend, make_document
 
@@ -156,8 +157,55 @@ def conversion_task_and_plan() -> tuple[ExtractionTask, FieldPlan, TaskPlan]:
         exact_terms=["conversion"],
         preferred_sources=[SourceType.TABLE, SourceType.TEXT],
     )
-    plan = TaskPlan(task_id="task-1", paper_id="paper-1", field_plans=[field_plan])
+    catalyst_plan = FieldPlan(
+        field_name=FieldName.CATALYST,
+        search_queries=["catalyst material", "catalyst table"],
+        exact_terms=["catalyst"],
+        preferred_sources=[SourceType.TABLE, SourceType.TEXT],
+    )
+    plan = TaskPlan(
+        task_id="task-1",
+        paper_id="paper-1",
+        field_plans=[catalyst_plan, field_plan],
+    )
     return task, field_plan, plan
+
+
+def catalyst_fixture(backend: Any) -> tuple[Evidence, dict[str, Any], dict[str, Any]]:
+    chunk = backend.get_page_context(
+        PageContextRequest(paper_id="paper-1", page=1, index_version="v1")
+    ).chunks[0]
+    evidence = Evidence(
+        evidence_id="catalyst-evidence",
+        paper_id="paper-1",
+        chunk_id=chunk.chunk_id,
+        page=1,
+        source_type=SourceType.TEXT,
+        evidence_text="Ru/C catalyst",
+    )
+    arguments = {
+        "paper_id": "paper-1",
+        "field_name": "catalyst",
+        "value": {
+            "kind": "text",
+            "raw_value": "Ru/C",
+            "normalized_value": "Ru/C",
+        },
+        "evidence": [evidence.model_dump(mode="json")],
+        "confidence": 0.95,
+    }
+    validated = backend.validate_field(
+        FieldValidationRequest(
+            paper_id="paper-1",
+            field_name=FieldName.CATALYST,
+            value=TextValue(raw_value="Ru/C", normalized_value="Ru/C"),
+            evidence=[evidence],
+            confidence=0.95,
+            index_version="v1",
+        )
+    )
+    assert validated.validated_field is not None
+    return evidence, arguments, validated.validated_field.model_dump(mode="json")
 
 
 def happy_responses(validation_arguments: dict[str, Any], field: dict[str, Any]) -> list[AIMessage]:
@@ -292,8 +340,27 @@ def test_langgraph_runs_plan_react_and_coverage_to_completion() -> None:
     async def scenario() -> None:
         backend, evidence, validation_arguments = conversion_fixture()
         field = validated_conversion(backend, evidence)
+        _, catalyst_arguments, catalyst_field = catalyst_fixture(backend)
         task, _, plan = conversion_task_and_plan()
-        model = SequenceToolModel(responses=happy_responses(validation_arguments, field))
+        model = SequenceToolModel(
+            responses=[
+                tool_call("inspect_document", {"paper_id": "paper-1"}, "inspect-catalyst"),
+                tool_call(
+                    "search_evidence",
+                    {"paper_id": "paper-1", "query": "catalyst material", "top_k": 5},
+                    "search-catalyst",
+                ),
+                tool_call("validate_field", catalyst_arguments, "validate-catalyst"),
+                tool_call("submit_field", {"field": catalyst_field}, "submit-catalyst"),
+                tool_call(
+                    "search_evidence",
+                    {"paper_id": "paper-1", "query": "ethanol conversion", "top_k": 5},
+                    "search-conversion",
+                ),
+                tool_call("validate_field", validation_arguments, "validate-conversion"),
+                tool_call("submit_field", {"field": field}, "submit-conversion"),
+            ]
+        )
 
         async with create_connected_server_and_client_session(
             create_mcp_server(backend)
@@ -312,12 +379,14 @@ def test_langgraph_runs_plan_react_and_coverage_to_completion() -> None:
         assert state.status == TaskStatus.COMPLETED
         assert state.stop_reason == "all_required_fields_validated"
         assert state.index_version == "v1"
-        assert state.tool_call_count == 3
-        assert state.retrieval_round == 1
+        assert state.tool_call_count == 5
+        assert state.retrieval_round == 2
+        assert state.experiment_anchor is not None
         assert state.extracted_fields[0].status == FieldStatus.EXTRACTED
         assert [event.step for event in state.trace] == [
             "analyze_task",
             "extract_field",
+            "extract_record_field",
             "assess_coverage",
         ]
 

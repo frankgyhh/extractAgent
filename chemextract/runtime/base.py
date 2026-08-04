@@ -10,6 +10,9 @@ from chemextract.schemas import AgentState, ExtractionTask, RetrievalHit, Retrie
 
 
 class RuntimeStore(Protocol):
+    @property
+    def lock_refresh_interval_seconds(self) -> float: ...
+
     async def ping(self) -> None: ...
 
     async def ensure_consumer_group(self) -> None: ...

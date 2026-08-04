@@ -46,6 +46,8 @@ from chemextract.schemas import (
 class PaperIndexWriter(Protocol):
     """Replace all index records for one versioned paper."""
 
+    def get_index_version(self, paper_id: str) -> str | None: ...
+
     def replace_paper(
         self,
         *,
@@ -295,12 +297,16 @@ class InMemoryChemExtractTools:
 
         if issues:
             return FieldValidationResult(valid=False, issues=issues)
+        canonical_evidence = [
+            self._canonicalize_evidence(evidence, chunks[evidence.chunk_id])
+            for evidence in request.evidence
+        ]
         try:
             validated = ExtractedField(
                 field_name=request.field_name,
                 value=request.value,
                 status=FieldStatus.EXTRACTED,
-                evidence=request.evidence,
+                evidence=canonical_evidence,
                 confidence=request.confidence,
                 extractor="chemextract_mcp.validate_field",
             )
@@ -310,6 +316,21 @@ class InMemoryChemExtractTools:
                 issues=[f"Extracted field contract failed: {error.errors()[0]['msg']}"],
             )
         return FieldValidationResult(valid=True, validated_field=validated, issues=[])
+
+    @staticmethod
+    def _canonicalize_evidence(evidence: Evidence, chunk: DocumentChunk) -> Evidence:
+        """Attach trusted index metadata instead of accepting model-authored row bounds."""
+
+        row_start = chunk.metadata.get("row_start")
+        row_end = chunk.metadata.get("row_end")
+        parser = chunk.metadata.get("parser")
+        return evidence.model_copy(
+            update={
+                "parser": parser if isinstance(parser, str) else evidence.parser,
+                "row_start": row_start if isinstance(row_start, int) else None,
+                "row_end": row_end if isinstance(row_end, int) else None,
+            }
+        )
 
     def assess_coverage(
         self,
@@ -362,6 +383,8 @@ class InMemoryChemExtractTools:
         version: str,
     ) -> None:
         for writer in self._index_writers:
+            if writer.get_index_version(paper_id) == version:
+                continue
             writer.replace_paper(paper_id=paper_id, chunks=chunks, index_version=version)
         self._context_catalog.replace_paper(
             paper_id=paper_id,
@@ -415,6 +438,12 @@ class InMemoryChemExtractTools:
             issues.append(f"Evidence '{evidence.evidence_id}' has the wrong source type")
         if evidence.table_id != chunk.table_id:
             issues.append(f"Evidence '{evidence.evidence_id}' has the wrong table ID")
+        chunk_row_start = chunk.metadata.get("row_start")
+        chunk_row_end = chunk.metadata.get("row_end")
+        if evidence.row_start is not None and evidence.row_start != chunk_row_start:
+            issues.append(f"Evidence '{evidence.evidence_id}' has the wrong row_start")
+        if evidence.row_end is not None and evidence.row_end != chunk_row_end:
+            issues.append(f"Evidence '{evidence.evidence_id}' has the wrong row_end")
         quote = re.sub(r"\s+", " ", evidence.evidence_text).casefold().strip()
         content = re.sub(r"\s+", " ", chunk.content).casefold()
         if quote not in content:

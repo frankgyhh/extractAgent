@@ -64,12 +64,18 @@ class ChemExtractMcpProtocolTests(unittest.TestCase):
                     {
                         "paper_id": "paper-1",
                         "table_id": "table-1",
+                        "row_start": 1,
+                        "row_end": 1,
                         "index_version": "v1",
                     },
                 )
                 self.assertFalse(table_context.isError)
                 assert table_context.structuredContent is not None
                 self.assertEqual(table_context.structuredContent["table_id"], "table-1")
+                self.assertEqual(
+                    table_context.structuredContent["chunks"][0]["metadata"]["row_start"],
+                    1,
+                )
 
                 validation = await session.call_tool(
                     "validate_field",

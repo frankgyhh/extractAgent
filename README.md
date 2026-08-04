@@ -1,6 +1,6 @@
 # ChemExtract Agent
 
-ChemExtract Agent 是一个面向化学论文 PDF 的对话式多模态 Agentic RAG 系统。用户通过自然语言定义抽取字段、筛选条件和证据要求，系统自动完成 PDF/OCR 解析、混合检索、字段抽取、证据校验、失败恢复与结构化结果导出。
+ChemExtract Agent 是一个面向化学论文 PDF 的对话式、OCR-aware Agentic RAG 系统。用户通过自然语言定义抽取字段、筛选条件和证据要求，系统自动完成 PDF/OCR 解析、混合检索、字段抽取、实验记录关联、证据校验、失败恢复与结构化结果导出。当前 OCR 能识别扫描页中的文字与表格文本，但不宣称理解化学结构式或反应示意图。
 
 新 Agent 的 PDF 输入层说明见 [自适应 PDF 解析与 OCR](docs/PDF_INGESTION.md)。
 
@@ -33,7 +33,8 @@ flowchart LR
     G --> D["DeepSeek 任务理解与推理"]
     G --> T["ChemExtract MCP Tools"]
     T --> V["Pydantic 字段与证据校验"]
-    V --> M
+    V --> L["Catalyst Anchor 记录关联"]
+    L --> M
 ```
 
 FastAPI 只负责请求校验、会话管理、任务创建和结果查询；PDF、OCR、索引和 Agent 推理全部由 Redis 队列后的独立 Worker 执行，避免长任务阻塞 API 进程。
@@ -46,7 +47,7 @@ FastAPI 只负责请求校验、会话管理、任务创建和结果查询；PDF
 | API | FastAPI、Pydantic | 版本化接口、输入校验、任务与会话边界 |
 | Agent | LangGraph、ReAct、LangChain | 有状态任务编排、工具循环、条件分支、重试与停止条件 |
 | 大模型 | DeepSeek | 理解自然语言目标、生成字段计划、选择工具并完成证据约束抽取 |
-| 工具协议 | MCP | 封装混合检索、页面上下文、OCR、单位规范化和证据校验工具 |
+| 工具协议 | MCP | 封装混合检索、页面/表格上下文、OCR 和证据校验工具 |
 | 文档处理 | pdfplumber、Camelot、PaddleOCR | 自适应处理数字型、扫描型和混合型化学论文 |
 | RAG | Chroma、Dense Retrieval、BM25 | 建立正文/表格索引并返回带页码、Chunk ID 的 Top-K 证据 |
 | 运行时 | Redis Streams | 异步任务队列、短期会话、检索缓存、锁和 Agent Checkpoint |
@@ -90,6 +91,22 @@ compose.yaml          # MySQL、Redis、Chroma、MCP、API、Worker、前端编�
 - DeepSeek 负责理解抽取目标和生成字段计划，LangGraph/ReAct 负责有状态执行，MCP 提供受控工具，Worker 执行 PDF、OCR、RAG 和抽取任务。
 - Redis 保存最近 20 轮会话、当前 PDF、计划和任务 Checkpoint；MySQL 持久化完整消息历史与业务结果，刷新页面可恢复会话。
 - 左侧历史会话栏从 MySQL 加载标题、最后消息与任务状态；新建会话不会覆盖旧会话，切换后可恢复 PDF、计划、结果和运行进度。
+
+## 催化实验记录契约
+
+- `catalyst` 是最终催化实验记录的必填身份字段；缺少可验证的催化剂证据时，任务进入澄清/复核状态，不生成伪完整记录；
+- 表格按单个数据行切块，催化剂证据建立 `table_id + row_start/row_end` 锚点，温度、压力、转化率等字段只能关联到同一行；
+- 正文证据使用催化剂所在页作为有界上下文；越界字段进入 `unlinked_fields`，不会静默混入记录；
+- 每条 V2 记录保存字段证据、记录级证据、页码、Chunk ID、表格行范围及关联问题，可导出 JSON/Excel 并支持人工复核。
+
+## 运行时间优化
+
+- 已持久化 PDF 复用 MySQL 文档快照，不重复解析/OCR；
+- Chroma 中已存在相同 `index_version` 时不重复计算向量；
+- 版本化 Hybrid RAG 查询结果写入 Redis TTL 缓存；
+- Agent 先串行确定催化剂锚点，再在锚点内并行抽取其余字段，并通过可配置的工具/模型轮次上限终止异常循环。
+
+因此首次处理（冷启动、首次 OCR/Embedding）会慢于同一 PDF 的后续任务；界面进度按解析、索引和字段抽取阶段更新，不再把长时间工作显示为单一的 45%。
 
 本地启动：
 

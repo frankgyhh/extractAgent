@@ -24,6 +24,7 @@ from chemextract.schemas import (
     QuantityValue,
     SourceType,
     TaskStatus,
+    TextValue,
 )
 from chemextract.worker import (
     DocumentIngestionService,
@@ -72,6 +73,10 @@ class FakeParser:
 class FakeIndexWriter:
     def __init__(self) -> None:
         self.versions: list[str] = []
+
+    def get_index_version(self, paper_id: str) -> str | None:
+        assert paper_id == "paper-1"
+        return self.versions[-1] if self.versions else None
 
     def replace_paper(
         self,
@@ -191,13 +196,27 @@ class FakeAgent:
             evidence=[evidence],
             confidence=0.9,
         )
+        catalyst = ExtractedField(
+            field_name=FieldName.CATALYST,
+            value=TextValue(raw_value="Cu/ZnO", normalized_value="Cu/ZnO"),
+            status=FieldStatus.EXTRACTED,
+            evidence=[
+                evidence.model_copy(
+                    update={
+                        "evidence_id": "catalyst-evidence-1",
+                        "evidence_text": "Cu/ZnO catalyst gave 87% conversion",
+                    }
+                )
+            ],
+            confidence=0.95,
+        )
         running = initial_state.model_copy(update={"status": TaskStatus.EXTRACTING})
         await checkpoint(running)  # type: ignore[operator]
         return AgentState(
             task=initial_state.task,
             status=TaskStatus.COMPLETED,
             index_version=initial_state.index_version,
-            extracted_fields=[field],
+            extracted_fields=[catalyst, field],
             stop_reason="all_required_fields_validated",
             trace=[AgentTraceEvent(step="assess_coverage", detail="complete")],
         )
@@ -254,7 +273,7 @@ def test_document_ingestion_reuses_snapshot_and_rebuilds_indexes() -> None:
         assert first.reused_snapshot is False
         assert second.reused_snapshot is True
         assert parser.calls == 1
-        assert writer.versions == [first.index_version, first.index_version]
+        assert writer.versions == [first.index_version]
         assert repository.persisted is not None
 
     asyncio.run(scenario())
@@ -292,7 +311,11 @@ def test_task_processor_persists_results_before_completed_state() -> None:
         assert await processor.process("task-1") == ProcessOutcome.ACK
         assert repository.events == ["records", "exports", "state"]
         assert repository.states[-1].status == TaskStatus.COMPLETED
-        assert repository.records[0].fields[0].field_name == FieldName.CONVERSION
+        assert any(
+            field.field_name == FieldName.CONVERSION for field in repository.records[0].fields
+        )
+        assert repository.records[0].schema_version == "2.0"
+        assert repository.records[0].anchor is not None
         progress = await runtime.get_progress("task-1")
         assert progress is not None
         assert progress.percent == 100

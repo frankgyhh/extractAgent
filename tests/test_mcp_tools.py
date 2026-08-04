@@ -9,6 +9,7 @@ from chemextract.rag import BM25Index, ChunkContextCatalog
 from chemextract.schemas import (
     CoverageAssessmentRequest,
     DocumentBlock,
+    DocumentChunk,
     Evidence,
     FieldName,
     FieldValidationRequest,
@@ -21,6 +22,7 @@ from chemextract.schemas import (
     RetrievalRequest,
     SourceType,
     TableContextRequest,
+    TextValue,
 )
 from chemextract.services import InMemoryChemExtractTools
 
@@ -110,6 +112,28 @@ class FakePageOcrProcessor:
         ]
 
 
+class CountingIndexWriter:
+    def __init__(self) -> None:
+        self.version: str | None = None
+        self.replace_calls = 0
+
+    def get_index_version(self, paper_id: str) -> str | None:
+        assert paper_id == "paper-1"
+        return self.version
+
+    def replace_paper(
+        self,
+        *,
+        paper_id: str,
+        chunks: list[DocumentChunk],
+        index_version: str,
+    ) -> None:
+        assert paper_id == "paper-1"
+        assert chunks
+        self.version = index_version
+        self.replace_calls += 1
+
+
 def make_backend() -> InMemoryChemExtractTools:
     index = BM25Index()
     return InMemoryChemExtractTools(
@@ -166,6 +190,19 @@ class ChemExtractToolTests(unittest.TestCase):
         with self.assertRaises(RetrievalError):
             self.backend.inspect_document("unknown")
 
+    def test_rehydrating_same_version_does_not_rebuild_external_indexes(self) -> None:
+        writer = CountingIndexWriter()
+        backend = InMemoryChemExtractTools(
+            retriever=BM25Index(),
+            context_catalog=ChunkContextCatalog(),
+            index_writers=[writer],
+        )
+
+        backend.ingest_document(make_document(), index_version="v1")
+        backend.ingest_document(make_document(), index_version="v1")
+
+        self.assertEqual(writer.replace_calls, 1)
+
     def test_valid_field_requires_traceable_quote_and_allowed_unit(self) -> None:
         evidence = self._conversion_evidence()
         result = self.backend.validate_field(
@@ -192,6 +229,48 @@ class ChemExtractToolTests(unittest.TestCase):
         self.assertFalse(invalid.valid)
         self.assertTrue(any("not in its chunk" in issue for issue in invalid.issues))
         self.assertTrue(any("not allowed" in issue for issue in invalid.issues))
+
+    def test_table_validation_attaches_trusted_record_row_boundary(self) -> None:
+        table = self.backend.get_table_context(
+            TableContextRequest(paper_id="paper-1", table_id="table-1")
+        )
+        chunk = table.chunks[0]
+        evidence = Evidence(
+            evidence_id="evidence-catalyst-row",
+            paper_id="paper-1",
+            chunk_id=chunk.chunk_id,
+            page=2,
+            source_type=SourceType.TABLE,
+            table_id="table-1",
+            evidence_text="Ru/C | 573 | 87",
+        )
+
+        result = self.backend.validate_field(
+            FieldValidationRequest(
+                paper_id="paper-1",
+                field_name=FieldName.CATALYST,
+                value=TextValue(raw_value="Ru/C", normalized_value="Ru/C"),
+                evidence=[evidence],
+                confidence=0.95,
+                index_version=self.version,
+            )
+        )
+
+        self.assertTrue(result.valid)
+        assert result.validated_field is not None
+        self.assertEqual(result.validated_field.evidence[0].row_start, 1)
+        self.assertEqual(result.validated_field.evidence[0].row_end, 1)
+
+        spoofed = self.backend.validate_field(
+            FieldValidationRequest(
+                paper_id="paper-1",
+                field_name=FieldName.CATALYST,
+                value=TextValue(raw_value="Ru/C", normalized_value="Ru/C"),
+                evidence=[evidence.model_copy(update={"row_start": 9, "row_end": 9})],
+            )
+        )
+        self.assertFalse(spoofed.valid)
+        self.assertTrue(any("wrong row_start" in issue for issue in spoofed.issues))
 
     def test_ocr_page_rebuilds_indexes_and_invalidates_old_version(self) -> None:
         result = self.backend.ocr_page(

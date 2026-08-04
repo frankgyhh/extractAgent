@@ -27,7 +27,9 @@ class ChunkingConfig:
     text_overlap_characters: int = 150
     ocr_max_characters: int = 800
     ocr_overlap_lines: int = 1
-    table_rows_per_chunk: int = 8
+    # One data row is one candidate experimental record. Repeating the header keeps
+    # every row independently retrievable without mixing conditions across runs.
+    table_rows_per_chunk: int = 1
 
     def __post_init__(self) -> None:
         if self.text_max_characters < 200:

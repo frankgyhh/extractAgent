@@ -18,6 +18,8 @@ class PdfParser(Protocol):
 
 
 class IndexWriter(Protocol):
+    def get_index_version(self, paper_id: str) -> str | None: ...
+
     def replace_paper(
         self,
         *,
@@ -125,6 +127,9 @@ class DocumentIngestionService:
         index_version: str,
     ) -> None:
         for writer in self._index_writers:
+            current_version = await asyncio.to_thread(writer.get_index_version, paper_id)
+            if current_version == index_version:
+                continue
             await asyncio.to_thread(
                 writer.replace_paper,
                 paper_id=paper_id,

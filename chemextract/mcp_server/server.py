@@ -61,6 +61,9 @@ def create_mcp_server(
         top_k: int = 5,
         pages: list[int] | None = None,
         source_types: list[SourceType] | None = None,
+        table_id: str | None = None,
+        row_start: int | None = None,
+        row_end: int | None = None,
         index_version: str | None = None,
     ) -> SearchEvidenceResult:
         """Run paper-scoped BM25 + Chroma Hybrid RAG and return ranked evidence chunks."""
@@ -72,6 +75,9 @@ def create_mcp_server(
                 top_k=top_k,
                 pages=pages or [],
                 source_types=source_types or [],
+                table_id=table_id,
+                row_start=row_start,
+                row_end=row_end,
                 index_version=index_version,
             )
         )
@@ -104,6 +110,8 @@ def create_mcp_server(
     async def get_table_context(
         paper_id: str,
         table_id: str,
+        row_start: int | None = None,
+        row_end: int | None = None,
         max_chunks: int = 50,
         index_version: str | None = None,
     ) -> ContextBundle:
@@ -113,6 +121,8 @@ def create_mcp_server(
             TableContextRequest(
                 paper_id=paper_id,
                 table_id=table_id,
+                row_start=row_start,
+                row_end=row_end,
                 max_chunks=max_chunks,
                 index_version=index_version,
             )

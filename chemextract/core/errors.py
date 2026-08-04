@@ -30,6 +30,10 @@ class AgentExecutionError(ChemExtractError):
     """Raised when an Agent workflow cannot reach a valid terminal state."""
 
 
+class CatalystRequiredError(AgentExecutionError):
+    """Raised when a catalytic experiment cannot be anchored to catalyst evidence."""
+
+
 class PersistenceError(ChemExtractError):
     """Raised when durable state violates an identity or transaction boundary."""
 

@@ -169,6 +169,7 @@ def _build_services(settings: Settings) -> ApiServices:
         close_callback=close,
     )
 
+
 def _error_content(request: Request, code: str, message: str) -> dict[str, dict[str, object]]:
     return {
         "detail": {

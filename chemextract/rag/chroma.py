@@ -218,6 +218,14 @@ class ChromaDenseIndex:
                 continue
             if allowed_sources and chunk.source_type not in allowed_sources:
                 continue
+            if request.table_id is not None and chunk.table_id != request.table_id:
+                continue
+            if request.row_start is not None and not _overlaps_requested_rows(
+                chunk,
+                request.row_start,
+                request.row_end,
+            ):
+                continue
             candidates.append(chunk)
         return candidates
 
@@ -270,3 +278,16 @@ class ChromaDenseIndex:
             raise RetrievalError("Embedding vectors must have one non-zero dimension")
         if any(not math.isfinite(value) for embedding in embeddings for value in embedding):
             raise RetrievalError("Embedding vectors must contain only finite values")
+
+
+def _overlaps_requested_rows(
+    chunk: DocumentChunk,
+    row_start: int,
+    row_end: int | None,
+) -> bool:
+    chunk_start = chunk.metadata.get("row_start")
+    chunk_end = chunk.metadata.get("row_end")
+    if not isinstance(chunk_start, int) or not isinstance(chunk_end, int):
+        return False
+    requested_end = row_end if row_end is not None else row_start
+    return not (chunk_end < row_start or chunk_start > requested_end)

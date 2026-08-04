@@ -374,10 +374,13 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         sessions = response.json()["sessions"]
         self.assertEqual(len(sessions), 2)
-        self.assertEqual({session["title"] for session in sessions}, {
-            "第一篇论文的催化剂抽取",
-            "第二篇论文的产率抽取",
-        })
+        self.assertEqual(
+            {session["title"] for session in sessions},
+            {
+                "第一篇论文的催化剂抽取",
+                "第二篇论文的产率抽取",
+            },
+        )
         self.assertTrue(all(session["last_message"] for session in sessions))
 
     def test_retry_recovers_after_redis_enqueue_failure(self) -> None:
@@ -484,9 +487,7 @@ class ApiTests(unittest.TestCase):
         progress = self.client.get(f"/api/v1/tasks/{task_id}")
         pending_results = self.client.get(f"/api/v1/tasks/{task_id}/results")
         task = self.repository.tasks[task_id]
-        self.repository.tasks[task_id] = task.model_copy(
-            update={"status": TaskStatus.COMPLETED}
-        )
+        self.repository.tasks[task_id] = task.model_copy(update={"status": TaskStatus.COMPLETED})
         completed_results = self.client.get(f"/api/v1/tasks/{task_id}/results")
 
         artifacts = export_paths(self.paths, task_id)

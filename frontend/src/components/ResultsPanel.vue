@@ -84,6 +84,24 @@ function toggleEvidence(field: ExtractedField, experimentId: string): void {
         </div>
       </header>
 
+      <div v-if="record.anchor" class="record-anchor">
+        <strong>关联锚点</strong>
+        <span v-if="record.anchor.table_id">表格 {{ record.anchor.table_id }}</span>
+        <span v-else>第 {{ record.anchor.pages.join('、') }} 页局部上下文</span>
+        <span v-if="record.anchor.row_start != null">
+          数据行 {{ record.anchor.row_start }}<template
+            v-if="record.anchor.row_end !== record.anchor.row_start"
+            >–{{ record.anchor.row_end }}</template
+          >
+        </span>
+        <code>{{ record.anchor.anchor_id }}</code>
+      </div>
+
+      <div v-if="record.relationship_issues?.length" class="relationship-warning">
+        <strong>以下候选值未通过实验关联校验</strong>
+        <span v-for="issue in record.relationship_issues" :key="issue">{{ issue }}</span>
+      </div>
+
       <div class="field-table">
         <div v-for="field in record.fields" :key="field.field_name" class="field-row">
           <div class="field-main">
@@ -117,6 +135,7 @@ function toggleEvidence(field: ExtractedField, experimentId: string): void {
               <div class="evidence-meta">
                 <span>第 {{ evidence.page }} 页</span>
                 <span>{{ evidenceSource(evidence) }}</span>
+                <span v-if="evidence.row_start != null">数据行 {{ evidence.row_start }}</span>
                 <span>置信度 {{ formatConfidence(evidence.confidence) }}</span>
                 <code>{{ evidence.chunk_id }}</code>
               </div>
@@ -124,6 +143,13 @@ function toggleEvidence(field: ExtractedField, experimentId: string): void {
             </blockquote>
           </div>
         </div>
+      </div>
+
+      <div v-if="record.unlinked_fields?.length" class="unlinked-fields">
+        <strong>未关联候选字段</strong>
+        <span v-for="field in record.unlinked_fields" :key="field.field_name">
+          {{ fieldLabel(field.field_name) }} · {{ formatFieldValue(field.value) }}
+        </span>
       </div>
     </article>
   </section>

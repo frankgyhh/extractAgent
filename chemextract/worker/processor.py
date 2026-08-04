@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable
 from enum import StrEnum
 from typing import Protocol
 
+from chemextract.agent import link_catalytic_experiment
 from chemextract.core.errors import (
     AgentExecutionError,
     ConfigurationError,
@@ -14,16 +16,13 @@ from chemextract.core.errors import (
 )
 from chemextract.database import PaperUpload
 from chemextract.exporters import ExportArtifacts
-from chemextract.runtime import RuntimeStore, TaskProgress
+from chemextract.runtime import RuntimeStore, TaskLease, TaskProgress
 from chemextract.schemas import (
     AgentState,
     AgentTraceEvent,
     ExperimentRecord,
     ExtractionTask,
-    FieldName,
-    FieldStatus,
     TaskStatus,
-    TextValue,
 )
 from chemextract.worker.ingestion import IngestedPaper
 
@@ -104,6 +103,7 @@ class TaskProcessor:
         lease = await self._runtime.acquire_task_lock(task_id)
         if lease is None:
             return ProcessOutcome.RETRY_LATER
+        renewal = asyncio.create_task(self._renew_lease(lease))
         task: ExtractionTask | None = None
         checkpoint: AgentState | None = None
         try:
@@ -118,6 +118,7 @@ class TaskProcessor:
 
             await self._save_progress(task, TaskStatus.PARSING, "pdf_ingestion", 10)
             ingested = await self._ingestor.ensure_ingested(upload)
+            await self._raise_if_lease_lost(renewal)
             await self._save_progress(task, TaskStatus.INDEXING, "rag_index_ready", 35)
 
             checkpoint = await self._runtime.get_checkpoint(task_id)
@@ -125,8 +126,9 @@ class TaskProcessor:
             await self._save_progress(task, TaskStatus.EXTRACTING, "agent_extract", 45)
             final_state = await self._agent.execute(
                 initial_state,
-                checkpoint=self._runtime.save_checkpoint,
+                checkpoint=lambda state: self._save_agent_checkpoint(task, state),
             )
+            await self._raise_if_lease_lost(renewal)
             if final_state.status not in _ACKABLE_TERMINAL_STATUSES:
                 raise AgentExecutionError("Agent returned a non-terminal task state")
 
@@ -134,7 +136,7 @@ class TaskProcessor:
                 TaskStatus.COMPLETED,
                 TaskStatus.COMPLETED_WITH_REVIEW,
             }:
-                records = [_assemble_experiment_record(final_state)]
+                records = [link_catalytic_experiment(final_state)]
                 # Results first, task terminal state second: a failed state write
                 # remains retryable instead of exposing a completed task without results.
                 await self._repository.save_experiment_records(
@@ -174,7 +176,43 @@ class TaskProcessor:
                 return ProcessOutcome.RETRY_LATER
             return ProcessOutcome.ACK
         finally:
+            renewal.cancel()
+            await asyncio.gather(renewal, return_exceptions=True)
             await self._runtime.release_task_lock(lease)
+
+    async def _renew_lease(self, lease: TaskLease) -> None:
+        while True:
+            await asyncio.sleep(self._runtime.lock_refresh_interval_seconds)
+            if not await self._runtime.refresh_task_lock(lease):
+                raise AgentExecutionError(f"Task lock for '{lease.task_id}' was lost")
+
+    @staticmethod
+    async def _raise_if_lease_lost(renewal: asyncio.Task[None]) -> None:
+        if renewal.done():
+            await renewal
+
+    async def _save_agent_checkpoint(
+        self,
+        task: ExtractionTask,
+        state: AgentState,
+    ) -> None:
+        await self._runtime.save_checkpoint(state)
+        if state.plan is None:
+            return
+        total = max(len(state.plan.field_plans), 1)
+        completed = min(len(state.extracted_fields), total)
+        percent = min(85, 45 + round(40 * completed / total))
+        current = state.current_field.value if state.current_field is not None else None
+        message = f"已完成 {completed}/{total} 个字段"
+        if current is not None and completed < total:
+            message = f"正在处理 {current}; {message}"
+        await self._save_progress(
+            task,
+            state.status,
+            f"agent_extract:{current or 'planning'}",
+            percent,
+            message,
+        )
 
     @staticmethod
     def _initial_state(
@@ -211,29 +249,6 @@ class TaskProcessor:
                 message=message,
             )
         )
-
-
-def _assemble_experiment_record(state: AgentState) -> ExperimentRecord:
-    label: str | None = None
-    for field in state.extracted_fields:
-        if field.field_name == FieldName.EXPERIMENT_LABEL and isinstance(field.value, TextValue):
-            label = field.value.normalized_value or field.value.raw_value
-            break
-    confidences = [
-        field.confidence for field in state.extracted_fields if field.confidence is not None
-    ]
-    confidence = sum(confidences) / len(confidences) if confidences else None
-    needs_review = state.status == TaskStatus.COMPLETED_WITH_REVIEW or any(
-        field.status != FieldStatus.EXTRACTED for field in state.extracted_fields
-    )
-    return ExperimentRecord(
-        experiment_id=f"{state.task.task_id}:experiment:1",
-        paper_id=state.task.paper_id,
-        experiment_label=label,
-        fields=state.extracted_fields,
-        confidence=confidence,
-        needs_review=needs_review,
-    )
 
 
 def _failed_state(
