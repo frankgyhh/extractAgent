@@ -235,11 +235,26 @@ export interface AgentMessageResponse {
 
 export interface ConversationSessionResponse {
   session_id: string
+  title: string
   stage: ConversationStage
   active_paper_id: string | null
   active_task_id: string | null
   plan: ExtractionRequestDraft | null
   messages: ConversationTurn[]
+}
+
+export interface ConversationSessionSummary {
+  session_id: string
+  title: string
+  stage: ConversationStage
+  active_paper_id: string | null
+  active_task_id: string | null
+  last_message: string
+  updated_at: string
+}
+
+export interface ConversationSessionListResponse {
+  sessions: ConversationSessionSummary[]
 }
 
 export interface ApiErrorDetail {

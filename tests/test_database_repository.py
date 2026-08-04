@@ -199,6 +199,7 @@ def test_conversation_state_and_messages_are_durable() -> None:
         await repository.register_paper_upload(upload())
         state = ConversationState(
             session_id="session-durable-0001",
+            title="催化剂和产率抽取",
             stage=ConversationStage.AWAITING_CONFIRMATION,
             active_paper_id="paper-1",
             draft=ExtractionRequestDraft(
@@ -233,6 +234,7 @@ def test_conversation_state_and_messages_are_durable() -> None:
 
         restored = await repository.get_conversation_state(state.session_id)
         assert restored is not None
+        assert restored.title == state.title
         assert restored.draft == state.draft
         assert restored.last_confirmed_plan == state.last_confirmed_plan
         assert restored.recent_messages == [user_turn, assistant_turn]
@@ -240,6 +242,11 @@ def test_conversation_state_and_messages_are_durable() -> None:
             user_turn,
             assistant_turn,
         ]
+        summaries = await repository.list_conversation_sessions()
+        assert len(summaries) == 1
+        assert summaries[0].session_id == state.session_id
+        assert summaries[0].title == state.title
+        assert summaries[0].last_message == assistant_turn.content
         await engine.dispose()
 
     asyncio.run(scenario())

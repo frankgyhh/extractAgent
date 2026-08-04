@@ -7,13 +7,24 @@ import asyncio
 from hashlib import sha256
 from typing import Annotated, cast
 
-from fastapi import APIRouter, File, Header, HTTPException, Request, Response, UploadFile, status
+from fastapi import (
+    APIRouter,
+    File,
+    Header,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    UploadFile,
+    status,
+)
 from fastapi.responses import FileResponse
 
 from chemextract.api.contracts import ApiServices
 from chemextract.api.schemas import (
     AgentMessageRequest,
     AgentMessageResponse,
+    ConversationSessionListResponse,
     ConversationSessionResponse,
     CreateTaskRequest,
     HealthResponse,
@@ -24,6 +35,7 @@ from chemextract.api.schemas import (
 )
 from chemextract.api.uploads import store_pdf_upload
 from chemextract.conversation import (
+    DEFAULT_CONVERSATION_TITLE,
     DEFAULT_EXTRACTION_FIELDS,
     ConversationAnalysis,
     ConversationIntent,
@@ -195,6 +207,11 @@ async def send_agent_message(
 
     state = state.model_copy(
         update={
+            "title": (
+                _conversation_title(payload.message)
+                if state.title == DEFAULT_CONVERSATION_TITLE
+                else state.title
+            ),
             "active_paper_id": paper_id,
             "active_task_id": current_task.task_id if current_task is not None else None,
         }
@@ -457,6 +474,20 @@ async def send_agent_message(
 
 
 @router.get(
+    "/api/v1/agent/sessions",
+    response_model=ConversationSessionListResponse,
+    tags=["agent"],
+)
+async def list_agent_sessions(
+    request: Request,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+) -> ConversationSessionListResponse:
+    services = _services(request)
+    sessions = await services.repository.list_conversation_sessions(limit=limit)
+    return ConversationSessionListResponse(sessions=sessions)
+
+
+@router.get(
     "/api/v1/agent/sessions/{session_id}",
     response_model=ConversationSessionResponse,
     tags=["agent"],
@@ -473,6 +504,7 @@ async def get_agent_session(session_id: str, request: Request) -> ConversationSe
     messages = await services.repository.list_conversation_messages(session_id)
     return ConversationSessionResponse(
         session_id=session_id,
+        title=state.title,
         stage=state.stage,
         active_paper_id=state.active_paper_id,
         active_task_id=state.active_task_id,
@@ -516,6 +548,11 @@ async def _load_conversation_state(
 ) -> ConversationState | None:
     state = await services.runtime.get_conversation_state(session_id)
     if state is not None:
+        if state.title == DEFAULT_CONVERSATION_TITLE:
+            durable_state = await services.repository.get_conversation_state(session_id)
+            if durable_state is not None and durable_state.title != state.title:
+                state = state.model_copy(update={"title": durable_state.title})
+                await services.runtime.save_conversation_state(state)
         return state
     state = await services.repository.get_conversation_state(session_id)
     if state is not None:
@@ -618,6 +655,13 @@ def _build_plan_reply(draft: ExtractionRequestDraft) -> str:
         f"我已生成待确认的抽取计划（{profile}{filter_note}）：\n{labels}\n\n"
         "当前尚未启动 PDF 解析和抽取。你可以确认执行，也可以继续增删字段或修改筛选条件。"
     )
+
+
+def _conversation_title(message: str) -> str:
+    normalized = " ".join(message.split())
+    if not normalized:
+        return DEFAULT_CONVERSATION_TITLE
+    return normalized if len(normalized) <= 28 else f"{normalized[:28]}…"
 
 
 async def _finish_conversation_turn(

@@ -4,6 +4,7 @@ import type {
   ApiErrorDetail,
   CreateTaskRequest,
   ConversationSessionResponse,
+  ConversationSessionListResponse,
   HealthResponse,
   PaperResponse,
   TaskAcceptedResponse,
@@ -39,6 +40,7 @@ export interface ChemExtractClient {
   getHealth(): Promise<HealthResponse>
   sendAgentMessage(payload: AgentMessageRequest): Promise<AgentMessageResponse>
   getAgentSession(sessionId: string): Promise<ConversationSessionResponse>
+  listAgentSessions(): Promise<ConversationSessionListResponse>
   exportUrl(taskId: string, format: 'json' | 'xlsx'): string
 }
 
@@ -93,6 +95,10 @@ export class HttpChemExtractClient implements ChemExtractClient {
     return this.request<ConversationSessionResponse>(
       `/api/v1/agent/sessions/${encodeURIComponent(sessionId)}`,
     )
+  }
+
+  async listAgentSessions(): Promise<ConversationSessionListResponse> {
+    return this.request<ConversationSessionListResponse>('/api/v1/agent/sessions')
   }
 
   exportUrl(taskId: string, format: 'json' | 'xlsx'): string {

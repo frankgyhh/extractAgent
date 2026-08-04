@@ -6,7 +6,12 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Protocol
 
-from chemextract.conversation import ConversationState, ConversationTurn, SemanticInterpreter
+from chemextract.conversation import (
+    ConversationSessionSummary,
+    ConversationState,
+    ConversationTurn,
+    SemanticInterpreter,
+)
 from chemextract.core import ProjectPaths, Settings
 from chemextract.database import PaperUpload, PersistedDocument
 from chemextract.runtime import TaskProgress
@@ -37,6 +42,12 @@ class ApiRepository(Protocol):
     async def append_conversation_message(self, turn: ConversationTurn) -> bool: ...
 
     async def list_conversation_messages(self, session_id: str) -> list[ConversationTurn]: ...
+
+    async def list_conversation_sessions(
+        self,
+        *,
+        limit: int = 50,
+    ) -> list[ConversationSessionSummary]: ...
 
 
 class ApiRuntime(Protocol):

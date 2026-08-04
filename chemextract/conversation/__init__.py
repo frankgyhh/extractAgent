@@ -7,8 +7,10 @@ from chemextract.conversation.interpreter import (
     fallback_analysis,
 )
 from chemextract.conversation.memory import (
+    DEFAULT_CONVERSATION_TITLE,
     DEFAULT_EXTRACTION_FIELDS,
     ConversationRole,
+    ConversationSessionSummary,
     ConversationStage,
     ConversationState,
     ConversationTurn,
@@ -24,10 +26,12 @@ from chemextract.conversation.skills import (
 )
 
 __all__ = [
+    "DEFAULT_CONVERSATION_TITLE",
     "DEFAULT_EXTRACTION_FIELDS",
     "ConversationAnalysis",
     "ConversationIntent",
     "ConversationRole",
+    "ConversationSessionSummary",
     "ConversationStage",
     "ConversationState",
     "ConversationTurn",

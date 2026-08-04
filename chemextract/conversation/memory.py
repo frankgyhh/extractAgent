@@ -11,6 +11,8 @@ from chemextract.conversation.skills import ConversationIntent
 from chemextract.schemas import FieldName, TaskFilter
 from chemextract.schemas.base import StrictSchema
 
+DEFAULT_CONVERSATION_TITLE = "新会话"
+
 
 class ConversationRole(StrEnum):
     USER = "user"
@@ -68,6 +70,7 @@ class ConversationState(StrictSchema):
     """Redis projection used to understand and resume the active conversation."""
 
     session_id: str = Field(min_length=8, max_length=128)
+    title: str = Field(default=DEFAULT_CONVERSATION_TITLE, min_length=1, max_length=120)
     stage: ConversationStage = ConversationStage.IDLE
     active_paper_id: str | None = Field(default=None, max_length=128)
     active_task_id: str | None = Field(default=None, max_length=128)
@@ -86,3 +89,15 @@ class ConversationState(StrictSchema):
                 "updated_at": datetime.now(UTC),
             }
         )
+
+
+class ConversationSessionSummary(StrictSchema):
+    """Compact durable session projection for the conversation sidebar."""
+
+    session_id: str = Field(min_length=8, max_length=128)
+    title: str = Field(min_length=1, max_length=120)
+    stage: ConversationStage
+    active_paper_id: str | None = None
+    active_task_id: str | None = None
+    last_message: str = Field(default="", max_length=240)
+    updated_at: datetime

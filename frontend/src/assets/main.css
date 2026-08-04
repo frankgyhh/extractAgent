@@ -1069,7 +1069,7 @@ footer {
 
 .conversation-layout {
   display: grid;
-  grid-template-columns: 218px minmax(440px, 1fr) 310px;
+  grid-template-columns: 250px minmax(440px, 1fr) 310px;
   gap: 18px;
   align-items: start;
 }
@@ -1077,7 +1077,49 @@ footer {
 .agent-sidebar {
   position: sticky;
   top: 18px;
+  display: flex;
+  max-height: calc(100vh - 36px);
   padding: 16px;
+  overflow: hidden;
+  flex-direction: column;
+}
+
+.sidebar-heading,
+.session-item-topline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.sidebar-heading {
+  margin-bottom: 14px;
+}
+
+.sidebar-heading > div {
+  display: grid;
+  gap: 3px;
+}
+
+.sidebar-heading span,
+.sidebar-memory-note span {
+  color: var(--muted);
+  font-family: 'DM Mono', monospace;
+  font-size: 8px;
+  letter-spacing: 0.12em;
+}
+
+.sidebar-heading strong {
+  font-size: 14px;
+}
+
+.session-count {
+  display: grid;
+  place-items: center;
+  min-width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  background: var(--surface-soft);
 }
 
 .new-session-button {
@@ -1090,6 +1132,122 @@ footer {
   cursor: pointer;
   font-size: 12px;
   font-weight: 700;
+}
+
+.new-session-button span {
+  font-size: 17px;
+  font-weight: 400;
+}
+
+.session-list {
+  display: grid;
+  gap: 7px;
+  min-height: 120px;
+  margin: 14px -5px 0 0;
+  padding-right: 5px;
+  overflow-y: auto;
+}
+
+.session-list-empty {
+  margin: 12px 4px;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.65;
+}
+
+.session-item {
+  display: grid;
+  gap: 7px;
+  width: 100%;
+  padding: 11px;
+  text-align: left;
+  color: var(--ink);
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  cursor: pointer;
+  transition:
+    background 150ms ease,
+    border-color 150ms ease;
+}
+
+.session-item:hover {
+  background: var(--surface-soft);
+}
+
+.session-item.active {
+  border-color: #aac5b4;
+  background: #eaf3ed;
+}
+
+.session-item-topline strong,
+.session-preview {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-item-topline strong {
+  font-size: 11px;
+}
+
+.session-item-topline time {
+  flex: 0 0 auto;
+  color: #8a938d;
+  font-family: 'DM Mono', monospace;
+  font-size: 7px;
+}
+
+.session-preview {
+  color: var(--muted);
+  font-size: 9px;
+}
+
+.session-state {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  width: max-content;
+  color: #667169;
+  font-size: 8px;
+}
+
+.session-state i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #aab1ac;
+}
+
+.session-state[data-stage='running'] i {
+  background: #2b9b6d;
+  box-shadow: 0 0 0 3px rgb(43 155 109 / 12%);
+}
+
+.session-state[data-stage='retryable_failed'] i {
+  background: var(--danger);
+}
+
+.session-state[data-stage='awaiting_confirmation'] i,
+.session-state[data-stage='needs_review'] i {
+  background: var(--amber);
+}
+
+.session-state[data-stage='completed'] i {
+  background: var(--green);
+}
+
+.sidebar-memory-note {
+  margin-top: 14px;
+  padding: 13px 4px 2px;
+  border-top: 1px solid var(--line);
+}
+
+.sidebar-memory-note p {
+  margin: 7px 0 0;
+  color: var(--muted);
+  font-size: 9px;
+  line-height: 1.6;
 }
 
 .sidebar-section,
@@ -1482,6 +1640,7 @@ footer {
   }
   .agent-sidebar {
     position: static;
+    max-height: none;
   }
   .sidebar-section ul {
     grid-template-columns: 1fr 1fr;

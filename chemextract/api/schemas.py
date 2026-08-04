@@ -6,6 +6,7 @@ from pydantic import Field
 
 from chemextract.conversation import (
     ConversationIntent,
+    ConversationSessionSummary,
     ConversationStage,
     ConversationTurn,
     ExtractionRequestDraft,
@@ -89,8 +90,13 @@ class AgentMessageResponse(StrictSchema):
 
 class ConversationSessionResponse(StrictSchema):
     session_id: str
+    title: str
     stage: ConversationStage
     active_paper_id: str | None = None
     active_task_id: str | None = None
     plan: ExtractionRequestDraft | None = None
     messages: list[ConversationTurn] = Field(default_factory=list)
+
+
+class ConversationSessionListResponse(StrictSchema):
+    sessions: list[ConversationSessionSummary] = Field(default_factory=list)

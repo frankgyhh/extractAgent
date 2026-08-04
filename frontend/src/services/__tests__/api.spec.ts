@@ -107,6 +107,20 @@ describe('HttpChemExtractClient', () => {
     })
   })
 
+  it('loads the durable conversation list for the sidebar', async () => {
+    fetchMock.mockResolvedValue(
+      new Response(JSON.stringify({ sessions: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    )
+    const client = new HttpChemExtractClient()
+
+    await client.listAgentSessions()
+
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/v1/agent/sessions')
+  })
+
   it('preserves structured backend error details', async () => {
     fetchMock.mockResolvedValue(
       new Response(

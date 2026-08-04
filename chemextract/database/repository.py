@@ -9,8 +9,10 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from chemextract.conversation import (
+    DEFAULT_CONVERSATION_TITLE,
     ConversationIntent,
     ConversationRole,
+    ConversationSessionSummary,
     ConversationStage,
     ConversationState,
     ConversationTurn,
@@ -228,9 +230,7 @@ class SqlAlchemyRepository:
             if existing is not None:
                 if _task_identity(existing) == _domain_task_identity(task):
                     return False
-                raise PersistenceConflictError(
-                    f"Task ID '{task.task_id}' has conflicting content"
-                )
+                raise PersistenceConflictError(f"Task ID '{task.task_id}' has conflicting content")
             session.add(
                 ExtractionTaskRow(
                     task_id=task.task_id,
@@ -286,6 +286,7 @@ class SqlAlchemyRepository:
         async with transactional_session(self._session_factory) as session:
             row = await session.get(ConversationSessionRow, state.session_id)
             values = {
+                "title": state.title,
                 "stage": state.stage.value,
                 "active_paper_id": state.active_paper_id,
                 "active_task_id": state.active_task_id,
@@ -319,6 +320,11 @@ class SqlAlchemyRepository:
             )
             return ConversationState(
                 session_id=row.session_id,
+                title=(
+                    _conversation_title(row.title, message_rows)
+                    if row.title == DEFAULT_CONVERSATION_TITLE
+                    else row.title
+                ),
                 stage=ConversationStage(row.stage),
                 active_paper_id=row.active_paper_id,
                 active_task_id=row.active_task_id,
@@ -336,6 +342,78 @@ class SqlAlchemyRepository:
                 recent_messages=[_conversation_turn(item) for item in reversed(message_rows)],
                 updated_at=row.updated_at,
             )
+
+    async def list_conversation_sessions(
+        self,
+        *,
+        limit: int = 50,
+    ) -> list[ConversationSessionSummary]:
+        """Return recent durable sessions for the local single-user workspace."""
+
+        async with self._session_factory() as session:
+            last_message = (
+                select(ConversationMessageRow.content)
+                .where(ConversationMessageRow.session_id == ConversationSessionRow.session_id)
+                .order_by(
+                    ConversationMessageRow.created_at.desc(),
+                    ConversationMessageRow.message_id.desc(),
+                )
+                .limit(1)
+                .correlate(ConversationSessionRow)
+                .scalar_subquery()
+            )
+            first_user_message = (
+                select(ConversationMessageRow.content)
+                .where(
+                    ConversationMessageRow.session_id == ConversationSessionRow.session_id,
+                    ConversationMessageRow.role == ConversationRole.USER.value,
+                )
+                .order_by(
+                    ConversationMessageRow.created_at,
+                    ConversationMessageRow.message_id,
+                )
+                .limit(1)
+                .correlate(ConversationSessionRow)
+                .scalar_subquery()
+            )
+            result = await session.execute(
+                select(ConversationSessionRow)
+                .add_columns(ExtractionTaskRow.status, last_message, first_user_message)
+                .outerjoin(
+                    ExtractionTaskRow,
+                    ConversationSessionRow.active_task_id == ExtractionTaskRow.task_id,
+                )
+                .order_by(ConversationSessionRow.updated_at.desc())
+                .limit(limit)
+            )
+            session_results = list(result.all())
+            rows = [result[0] for result in session_results]
+            if not rows:
+                return []
+            task_statuses = {result[0].session_id: result[1] for result in session_results}
+            last_messages = {result[0].session_id: result[2] for result in session_results}
+            first_user_messages = {result[0].session_id: result[3] for result in session_results}
+        return [
+            ConversationSessionSummary(
+                session_id=row.session_id,
+                title=(
+                    _title_from_text(first_user_messages[row.session_id])
+                    if row.title == DEFAULT_CONVERSATION_TITLE
+                    and first_user_messages[row.session_id]
+                    else row.title
+                ),
+                stage=_effective_conversation_stage(row.stage, task_statuses[row.session_id]),
+                active_paper_id=row.active_paper_id,
+                active_task_id=row.active_task_id,
+                last_message=(
+                    _preview_text(last_messages[row.session_id])
+                    if last_messages[row.session_id]
+                    else ""
+                ),
+                updated_at=_aware_datetime(row.updated_at),
+            )
+            for row in rows
+        ]
 
     async def append_conversation_message(self, turn: ConversationTurn) -> bool:
         async with transactional_session(self._session_factory) as session:
@@ -521,9 +599,7 @@ def _chunk_values(chunk: DocumentChunk, index_version: str) -> dict[str, object]
 
 def _conversation_turn(row: ConversationMessageRow) -> ConversationTurn:
     created_at = (
-        row.created_at
-        if row.created_at.tzinfo is not None
-        else row.created_at.replace(tzinfo=UTC)
+        row.created_at if row.created_at.tzinfo is not None else row.created_at.replace(tzinfo=UTC)
     )
     return ConversationTurn(
         message_id=row.message_id,
@@ -534,6 +610,50 @@ def _conversation_turn(row: ConversationMessageRow) -> ConversationTurn:
         skill=row.skill,
         created_at=created_at,
     )
+
+
+def _conversation_title(
+    stored_title: str,
+    messages_descending: list[ConversationMessageRow],
+) -> str:
+    first_user = next(
+        (
+            message.content
+            for message in reversed(messages_descending)
+            if message.role == ConversationRole.USER.value
+        ),
+        None,
+    )
+    return _title_from_text(first_user) if first_user else stored_title
+
+
+def _title_from_text(content: str) -> str:
+    normalized = " ".join(content.split())
+    if not normalized:
+        return DEFAULT_CONVERSATION_TITLE
+    return normalized if len(normalized) <= 28 else f"{normalized[:28]}…"
+
+
+def _preview_text(content: str) -> str:
+    normalized = " ".join(content.split())
+    return normalized if len(normalized) <= 80 else f"{normalized[:80]}…"
+
+
+def _aware_datetime(value: datetime) -> datetime:
+    return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+
+
+def _effective_conversation_stage(
+    stored_stage: str,
+    task_status: str | None,
+) -> ConversationStage:
+    if task_status == TaskStatus.FAILED.value:
+        return ConversationStage.RETRYABLE_FAILED
+    if task_status in {TaskStatus.COMPLETED.value, TaskStatus.COMPLETED_WITH_REVIEW.value}:
+        return ConversationStage.COMPLETED
+    if task_status in {TaskStatus.NEEDS_CLARIFICATION.value, TaskStatus.UNSUPPORTED.value}:
+        return ConversationStage.NEEDS_REVIEW
+    return ConversationStage(stored_stage)
 
 
 def _conversation_identity(turn: ConversationTurn) -> tuple[object, ...]:

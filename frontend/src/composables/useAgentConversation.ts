@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { ApiRequestError, apiClient, type ChemExtractClient } from '@/services/api'
 import type {
   PaperResponse,
+  ConversationSessionSummary,
   ConversationStage,
   ExtractionRequestDraft,
   TaskAcceptedResponse,
@@ -65,6 +66,8 @@ export function useAgentConversation(client: ChemExtractClient = apiClient, poll
   const results = ref<TaskResultsResponse | null>(null)
   const plan = ref<ExtractionRequestDraft | null>(null)
   const conversationStage = ref<ConversationStage>('idle')
+  const sessions = ref<ConversationSessionSummary[]>([])
+  const loadingSessions = ref(false)
   const phase = ref<ConversationPhase>('idle')
   const requestId = ref<string | null>(null)
   let pollTimer: ReturnType<typeof setTimeout> | null = null
@@ -92,6 +95,7 @@ export function useAgentConversation(client: ChemExtractClient = apiClient, poll
   async function send(override?: string): Promise<void> {
     const content = (override ?? draft.value).trim()
     if (!content || phase.value === 'submitting') return
+    const sendingSessionId = sessionId.value
     draft.value = ''
     const messageId = `message-${crypto.randomUUID()}`
     const attachmentName = file.value && !paper.value ? file.value.name : undefined
@@ -105,14 +109,19 @@ export function useAgentConversation(client: ChemExtractClient = apiClient, poll
     requestId.value = null
 
     try {
-      if (file.value && !paper.value) paper.value = await client.uploadPaper(file.value)
+      if (file.value && !paper.value) {
+        const uploadedPaper = await client.uploadPaper(file.value)
+        if (sessionId.value !== sendingSessionId) return
+        paper.value = uploadedPaper
+      }
       const response = await client.sendAgentMessage({
-        session_id: sessionId.value,
+        session_id: sendingSessionId,
         message_id: messageId,
         message: content,
         paper_id: paper.value?.paper_id,
         task_id: task.value?.task_id,
       })
+      if (sessionId.value !== sendingSessionId) return
       messages.value.push({
         id: response.message_id,
         role: 'assistant',
@@ -122,6 +131,7 @@ export function useAgentConversation(client: ChemExtractClient = apiClient, poll
       })
       plan.value = response.plan
       conversationStage.value = response.stage
+      await refreshSessions()
       if (response.task) {
         task.value = response.task
         results.value = null
@@ -146,11 +156,27 @@ export function useAgentConversation(client: ChemExtractClient = apiClient, poll
 
   async function refresh(): Promise<void> {
     if (!task.value) return
+    const refreshingSessionId = sessionId.value
+    const refreshingTaskId = task.value.task_id
     clearPoll()
     try {
-      progress.value = await client.getTaskStatus(task.value.task_id)
+      const nextProgress = await client.getTaskStatus(refreshingTaskId)
+      if (
+        sessionId.value !== refreshingSessionId ||
+        task.value?.task_id !== refreshingTaskId
+      ) {
+        return
+      }
+      progress.value = nextProgress
       if (TERMINAL_STATUSES.has(progress.value.status)) {
-        results.value = await client.getTaskResults(task.value.task_id)
+        const nextResults = await client.getTaskResults(refreshingTaskId)
+        if (
+          sessionId.value !== refreshingSessionId ||
+          task.value?.task_id !== refreshingTaskId
+        ) {
+          return
+        }
+        results.value = nextResults
         phase.value = 'done'
         conversationStage.value =
           progress.value.status === 'completed' || progress.value.status === 'completed_with_review'
@@ -159,6 +185,7 @@ export function useAgentConversation(client: ChemExtractClient = apiClient, poll
               ? 'retryable_failed'
               : 'needs_review'
         announceCompletion()
+        await refreshSessions()
         return
       }
       phase.value = 'running'
@@ -188,7 +215,7 @@ export function useAgentConversation(client: ChemExtractClient = apiClient, poll
     })
   }
 
-  function reset(): void {
+  function newSession(): void {
     clearPoll()
     sessionId.value = newSessionId()
     if (typeof window !== 'undefined') {
@@ -207,6 +234,8 @@ export function useAgentConversation(client: ChemExtractClient = apiClient, poll
     requestId.value = null
     announcedTaskId = null
   }
+
+  const reset = newSession
 
   function clearTaskContext(): void {
     clearPoll()
@@ -242,12 +271,48 @@ export function useAgentConversation(client: ChemExtractClient = apiClient, poll
     pollTimer = null
   }
 
+  async function refreshSessions(): Promise<void> {
+    loadingSessions.value = true
+    try {
+      sessions.value = (await client.listAgentSessions()).sessions
+    } catch {
+      // Conversation history is secondary to the active chat and may be retried later.
+    } finally {
+      loadingSessions.value = false
+    }
+  }
+
+  async function selectSession(nextSessionId: string): Promise<void> {
+    if (nextSessionId === sessionId.value) return
+    clearPoll()
+    sessionId.value = nextSessionId
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(SESSION_STORAGE_KEY, sessionId.value)
+    }
+    await restoreSession()
+  }
+
   async function restoreSession(): Promise<void> {
+    const restoringSessionId = sessionId.value
+    clearPoll()
+    messages.value = [welcomeMessage()]
+    draft.value = ''
+    file.value = null
+    paper.value = null
+    task.value = null
+    progress.value = null
+    results.value = null
+    plan.value = null
+    conversationStage.value = 'idle'
+    phase.value = 'idle'
+    requestId.value = null
+    announcedTaskId = null
     if (typeof window !== 'undefined') {
       window.localStorage.setItem(SESSION_STORAGE_KEY, sessionId.value)
     }
     try {
-      const snapshot = await client.getAgentSession(sessionId.value)
+      const snapshot = await client.getAgentSession(restoringSessionId)
+      if (sessionId.value !== restoringSessionId) return
       conversationStage.value = snapshot.stage
       plan.value = snapshot.plan
       if (snapshot.messages.length > 0) {
@@ -259,7 +324,9 @@ export function useAgentConversation(client: ChemExtractClient = apiClient, poll
         }))
       }
       if (snapshot.active_paper_id) {
-        paper.value = await client.getPaper(snapshot.active_paper_id)
+        const restoredPaper = await client.getPaper(snapshot.active_paper_id)
+        if (sessionId.value !== restoringSessionId) return
+        paper.value = restoredPaper
       }
       if (snapshot.active_task_id && snapshot.active_paper_id) {
         task.value = {
@@ -279,7 +346,10 @@ export function useAgentConversation(client: ChemExtractClient = apiClient, poll
     }
   }
 
-  onMounted(() => void restoreSession())
+  onMounted(() => {
+    void refreshSessions().catch(() => undefined)
+    void restoreSession()
+  })
   onUnmounted(clearPoll)
 
   return {
@@ -293,6 +363,8 @@ export function useAgentConversation(client: ChemExtractClient = apiClient, poll
     results,
     plan,
     conversationStage,
+    sessions,
+    loadingSessions,
     phase,
     requestId,
     canSend,
@@ -300,6 +372,9 @@ export function useAgentConversation(client: ChemExtractClient = apiClient, poll
     send,
     refresh,
     reset,
+    newSession,
+    selectSession,
+    refreshSessions,
     restoreSession,
   }
 }

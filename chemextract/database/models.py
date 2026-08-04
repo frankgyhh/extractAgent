@@ -101,6 +101,7 @@ class ConversationSessionRow(TimestampMixin, Base):
     __table_args__ = (Index("ix_conversation_sessions_stage", "stage"),)
 
     session_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    title: Mapped[str] = mapped_column(String(120), default="新会话", nullable=False)
     stage: Mapped[str] = mapped_column(String(40), nullable=False)
     active_paper_id: Mapped[str | None] = mapped_column(
         String(128), ForeignKey("papers.paper_id", ondelete="RESTRICT")

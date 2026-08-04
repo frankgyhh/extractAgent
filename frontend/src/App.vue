@@ -3,6 +3,7 @@ import { onMounted, ref } from 'vue'
 
 import AgentChatPanel from '@/components/AgentChatPanel.vue'
 import ResultsPanel from '@/components/ResultsPanel.vue'
+import SessionSidebar from '@/components/SessionSidebar.vue'
 import SystemHeader from '@/components/SystemHeader.vue'
 import TaskProgressPanel from '@/components/TaskProgressPanel.vue'
 import { useAgentConversation } from '@/composables/useAgentConversation'
@@ -38,32 +39,13 @@ onMounted(async () => {
       </section>
 
       <div class="conversation-layout">
-        <aside class="agent-sidebar panel">
-          <button class="new-session-button" type="button" @click="workflow.reset">
-            ＋ 新建会话
-          </button>
-          <div class="sidebar-section">
-            <span>AVAILABLE SKILLS</span>
-            <ul>
-              <li>
-                <i>01</i><span><strong>能力说明</strong><small>capability_guide</small></span>
-              </li>
-              <li>
-                <i>02</i><span><strong>实验抽取</strong><small>experiment_extraction</small></span>
-              </li>
-              <li>
-                <i>03</i><span><strong>证据追溯</strong><small>evidence_trace</small></span>
-              </li>
-              <li>
-                <i>04</i><span><strong>结果导出</strong><small>result_export</small></span>
-              </li>
-            </ul>
-          </div>
-          <div class="sidebar-chain">
-            <span>EXECUTION</span>
-            <p>Prompt → Skill → LangGraph → MCP → Evidence</p>
-          </div>
-        </aside>
+        <SessionSidebar
+          :sessions="workflow.sessions.value"
+          :current-session-id="workflow.sessionId.value"
+          :loading="workflow.loadingSessions.value"
+          @new-session="workflow.newSession"
+          @select-session="workflow.selectSession"
+        />
 
         <div class="chat-column">
           <AgentChatPanel

@@ -12,7 +12,11 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 
 from chemextract.api import ApiServices, create_app
-from chemextract.conversation import ConversationState, ConversationTurn
+from chemextract.conversation import (
+    ConversationSessionSummary,
+    ConversationState,
+    ConversationTurn,
+)
 from chemextract.core import ProjectPaths, Settings
 from chemextract.core.errors import PersistenceConflictError, RuntimeStateError
 from chemextract.database import PaperUpload, PersistedDocument
@@ -87,6 +91,33 @@ class FakeRepository:
 
     async def list_conversation_messages(self, session_id: str) -> list[ConversationTurn]:
         return list(self.messages.get(session_id, []))
+
+    async def list_conversation_sessions(
+        self,
+        *,
+        limit: int = 50,
+    ) -> list[ConversationSessionSummary]:
+        ordered = sorted(
+            self.conversations.values(),
+            key=lambda state: state.updated_at,
+            reverse=True,
+        )[:limit]
+        return [
+            ConversationSessionSummary(
+                session_id=state.session_id,
+                title=state.title,
+                stage=state.stage,
+                active_paper_id=state.active_paper_id,
+                active_task_id=state.active_task_id,
+                last_message=(
+                    self.messages[state.session_id][-1].content
+                    if self.messages.get(state.session_id)
+                    else ""
+                ),
+                updated_at=state.updated_at,
+            )
+            for state in ordered
+        ]
 
 
 class FakeRuntime:
@@ -324,6 +355,30 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(restored.status_code, 200)
         self.assertEqual(restored.json()["active_task_id"], task.task_id)
         self.assertEqual(len(restored.json()["messages"]), 4)
+
+    def test_agent_session_list_keeps_old_conversations_discoverable(self) -> None:
+        messages = ("第一篇论文的催化剂抽取", "第二篇论文的产率抽取")
+        for index, message in enumerate(messages, start=1):
+            response = self.client.post(
+                "/api/v1/agent/messages",
+                json={
+                    "session_id": f"session-history-{index:04d}",
+                    "message_id": f"message-history-{index:04d}",
+                    "message": message,
+                },
+            )
+            self.assertEqual(response.status_code, 200)
+
+        response = self.client.get("/api/v1/agent/sessions")
+
+        self.assertEqual(response.status_code, 200)
+        sessions = response.json()["sessions"]
+        self.assertEqual(len(sessions), 2)
+        self.assertEqual({session["title"] for session in sessions}, {
+            "第一篇论文的催化剂抽取",
+            "第二篇论文的产率抽取",
+        })
+        self.assertTrue(all(session["last_message"] for session in sessions))
 
     def test_retry_recovers_after_redis_enqueue_failure(self) -> None:
         paper = self.upload_pdf()

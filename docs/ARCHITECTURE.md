@@ -260,6 +260,7 @@ Chroma collection 按统一配置管理，所有记录都必须带 `paper_id` �
 
 - `POST /api/v1/papers`
 - `POST /api/v1/agent/messages`
+- `GET /api/v1/agent/sessions`
 - `GET /api/v1/agent/sessions/{session_id}`
 - `POST /api/v1/tasks`
 - `GET /api/v1/tasks/{task_id}`
