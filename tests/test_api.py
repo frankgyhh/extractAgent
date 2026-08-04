@@ -12,6 +12,7 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 
 from chemextract.api import ApiServices, create_app
+from chemextract.conversation import ConversationState, ConversationTurn
 from chemextract.core import ProjectPaths, Settings
 from chemextract.core.errors import PersistenceConflictError, RuntimeStateError
 from chemextract.database import PaperUpload, PersistedDocument
@@ -26,6 +27,8 @@ class FakeRepository:
         self.documents: dict[str, PersistedDocument] = {}
         self.tasks: dict[str, ExtractionTask] = {}
         self.records: dict[str, list[ExperimentRecord]] = {}
+        self.conversations: dict[str, ConversationState] = {}
+        self.messages: dict[str, list[ConversationTurn]] = {}
         self.available = True
 
     async def ping(self) -> None:
@@ -59,11 +62,28 @@ class FakeRepository:
     async def get_experiment_records(self, task_id: str) -> list[ExperimentRecord]:
         return self.records.get(task_id, [])
 
+    async def save_conversation_state(self, state: ConversationState) -> None:
+        self.conversations[state.session_id] = state
+
+    async def get_conversation_state(self, session_id: str) -> ConversationState | None:
+        return self.conversations.get(session_id)
+
+    async def append_conversation_message(self, turn: ConversationTurn) -> bool:
+        turns = self.messages.setdefault(turn.session_id, [])
+        if any(existing.message_id == turn.message_id for existing in turns):
+            return False
+        turns.append(turn)
+        return True
+
+    async def list_conversation_messages(self, session_id: str) -> list[ConversationTurn]:
+        return list(self.messages.get(session_id, []))
+
 
 class FakeRuntime:
     def __init__(self) -> None:
         self.enqueued: list[ExtractionTask] = []
         self.progress: dict[str, TaskProgress] = {}
+        self.conversations: dict[str, ConversationState] = {}
         self.available = True
 
     async def ping(self) -> None:
@@ -79,6 +99,12 @@ class FakeRuntime:
 
     async def get_progress(self, task_id: str) -> TaskProgress | None:
         return self.progress.get(task_id)
+
+    async def save_conversation_state(self, state: ConversationState) -> None:
+        self.conversations[state.session_id] = state
+
+    async def get_conversation_state(self, session_id: str) -> ConversationState | None:
+        return self.conversations.get(session_id)
 
 
 class ApiTests(unittest.TestCase):
@@ -217,9 +243,27 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(clarification.json()["intent"], "clarification")
         self.assertIn("附加", clarification.json()["reply"])
 
-    def test_agent_chat_turn_creates_async_extraction_task(self) -> None:
+    def test_capability_question_with_pdf_does_not_start_extraction(self) -> None:
         paper = self.upload_pdf()
         response = self.client.post(
+            "/api/v1/agent/messages",
+            json={
+                "session_id": "session-capability-pdf",
+                "message_id": "message-capability-pdf",
+                "message": "我想抽取化学信息，我能抽取些什么参数呢？",
+                "paper_id": paper["paper_id"],
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["intent"], "capabilities")
+        self.assertIn("还没有启动抽取任务", response.json()["reply"])
+        self.assertEqual(self.repository.tasks, {})
+        self.assertEqual(self.runtime.enqueued, [])
+
+    def test_agent_chat_turn_creates_async_extraction_task(self) -> None:
+        paper = self.upload_pdf()
+        planned = self.client.post(
             "/api/v1/agent/messages",
             json={
                 "session_id": "session-browser-0002",
@@ -228,16 +272,35 @@ class ApiTests(unittest.TestCase):
                 "paper_id": paper["paper_id"],
             },
         )
+        confirmed = self.client.post(
+            "/api/v1/agent/messages",
+            json={
+                "session_id": "session-browser-0002",
+                "message_id": "message-browser-0004",
+                "message": "确认并开始抽取",
+            },
+        )
 
-        self.assertEqual(response.status_code, 200)
-        payload = response.json()
-        self.assertEqual(payload["intent"], "extraction")
-        self.assertEqual(payload["skill"], "experiment_extraction")
+        self.assertEqual(planned.status_code, 200)
+        self.assertEqual(planned.json()["stage"], "awaiting_confirmation")
+        self.assertIsNone(planned.json()["task"])
+        self.assertEqual(len(self.runtime.enqueued), 1)
+        payload = confirmed.json()
+        self.assertEqual(payload["intent"], "confirmation")
+        self.assertEqual(payload["skill"], "plan_confirmation")
         self.assertEqual(payload["task"]["status"], "queued")
         task = self.repository.tasks[payload["task"]["task_id"]]
         self.assertEqual(task.instruction, "提取催化剂、温度和产率，并返回原文证据")
-        self.assertEqual(task.requested_fields, [])
+        self.assertEqual(
+            [field.value for field in task.requested_fields],
+            ["catalyst", "temperature", "yield"],
+        )
         self.assertEqual(len(self.runtime.enqueued), 1)
+
+        restored = self.client.get("/api/v1/agent/sessions/session-browser-0002")
+        self.assertEqual(restored.status_code, 200)
+        self.assertEqual(restored.json()["active_task_id"], task.task_id)
+        self.assertEqual(len(restored.json()["messages"]), 4)
 
     def test_retry_recovers_after_redis_enqueue_failure(self) -> None:
         paper = self.upload_pdf()

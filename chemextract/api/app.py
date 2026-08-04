@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -16,6 +17,7 @@ from starlette.middleware.base import RequestResponseEndpoint
 
 from chemextract.api.contracts import ApiServices
 from chemextract.api.routes import router
+from chemextract.conversation import DeepSeekConversationInterpreter
 from chemextract.core import ProjectPaths, Settings
 from chemextract.core.errors import (
     PersistenceConflictError,
@@ -146,16 +148,24 @@ def _build_services(settings: Settings) -> ApiServices:
     engine = create_database_engine(build_mysql_url(settings))
     repository = SqlAlchemyRepository(create_session_factory(engine))
     runtime = create_redis_runtime(settings)
+    interpreter = (
+        DeepSeekConversationInterpreter.from_settings(settings)
+        if settings.deepseek_api_key is not None
+        else None
+    )
 
     async def close() -> None:
         await runtime.close()
         await engine.dispose()
+        if interpreter is not None:
+            await asyncio.to_thread(interpreter.close)
 
     return ApiServices(
         repository=repository,
         runtime=runtime,
         paths=paths,
         settings=settings,
+        conversation_interpreter=interpreter,
         close_callback=close,
     )
 

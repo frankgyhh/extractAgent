@@ -661,6 +661,62 @@ textarea:focus {
   border-top: 1px solid var(--line);
   font-size: 11px;
 }
+
+.plan-preview {
+  margin: 1rem 0;
+  padding: 1rem;
+  border: 1px solid rgba(186, 216, 94, 0.55);
+  border-radius: 16px;
+  background: linear-gradient(145deg, rgba(239, 249, 211, 0.78), rgba(255, 255, 255, 0.92));
+}
+
+.plan-preview-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.85rem;
+}
+
+.plan-preview-heading span {
+  color: var(--green);
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  letter-spacing: 0.08em;
+}
+
+.plan-preview-heading strong {
+  font-size: 0.8rem;
+}
+
+.plan-field-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-bottom: 0.75rem;
+}
+
+.plan-field-list span {
+  padding: 0.28rem 0.48rem;
+  border-radius: 999px;
+  background: rgba(19, 112, 80, 0.09);
+  color: var(--green-dark);
+  font-size: 0.72rem;
+}
+
+.plan-preview small,
+.plan-empty {
+  color: var(--muted);
+  font-size: 0.72rem;
+  line-height: 1.6;
+}
+
+.plan-empty {
+  margin: 1rem 0;
+  padding: 0.8rem;
+  border-radius: 12px;
+  background: var(--surface-soft);
+}
 .workflow-empty p {
   margin: 0 0 14px;
   line-height: 1.7;

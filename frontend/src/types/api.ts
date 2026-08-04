@@ -176,7 +176,34 @@ export interface HealthResponse {
 }
 
 export type ConversationIntent =
-  'capabilities' | 'extraction' | 'evidence' | 'export' | 'status' | 'clarification'
+  | 'capabilities'
+  | 'extraction'
+  | 'evidence'
+  | 'export'
+  | 'status'
+  | 'clarification'
+  | 'confirmation'
+  | 'cancellation'
+
+export type ConversationStage =
+  'idle' | 'awaiting_confirmation' | 'running' | 'completed' | 'needs_review'
+
+export interface ExtractionRequestDraft {
+  instruction: string
+  requested_fields: FieldName[]
+  filters: TaskFilter[]
+  uses_default_fields: boolean
+}
+
+export interface ConversationTurn {
+  message_id: string
+  session_id: string
+  role: 'user' | 'assistant'
+  content: string
+  intent: ConversationIntent | null
+  skill: string | null
+  created_at: string
+}
 
 export interface AgentMessageRequest {
   session_id: string
@@ -193,7 +220,18 @@ export interface AgentMessageResponse {
   skill: string
   reply: string
   task: TaskAcceptedResponse | null
+  stage: ConversationStage
+  plan: ExtractionRequestDraft | null
   suggestions: string[]
+}
+
+export interface ConversationSessionResponse {
+  session_id: string
+  stage: ConversationStage
+  active_paper_id: string | null
+  active_task_id: string | null
+  plan: ExtractionRequestDraft | null
+  messages: ConversationTurn[]
 }
 
 export interface ApiErrorDetail {

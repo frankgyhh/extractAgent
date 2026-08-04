@@ -4,7 +4,12 @@ from __future__ import annotations
 
 from pydantic import Field
 
-from chemextract.conversation import ConversationIntent
+from chemextract.conversation import (
+    ConversationIntent,
+    ConversationStage,
+    ConversationTurn,
+    ExtractionRequestDraft,
+)
 from chemextract.schemas import (
     ExperimentRecord,
     FieldName,
@@ -75,4 +80,15 @@ class AgentMessageResponse(StrictSchema):
     skill: str
     reply: str
     task: TaskAcceptedResponse | None = None
+    stage: ConversationStage
+    plan: ExtractionRequestDraft | None = None
     suggestions: list[str] = Field(default_factory=list)
+
+
+class ConversationSessionResponse(StrictSchema):
+    session_id: str
+    stage: ConversationStage
+    active_paper_id: str | None = None
+    active_task_id: str | None = None
+    plan: ExtractionRequestDraft | None = None
+    messages: list[ConversationTurn] = Field(default_factory=list)

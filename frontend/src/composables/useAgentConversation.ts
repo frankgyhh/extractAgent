@@ -1,8 +1,10 @@
-import { computed, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 
 import { ApiRequestError, apiClient, type ChemExtractClient } from '@/services/api'
 import type {
   PaperResponse,
+  ConversationStage,
+  ExtractionRequestDraft,
   TaskAcceptedResponse,
   TaskResultsResponse,
   TaskStatus,
@@ -10,6 +12,7 @@ import type {
 } from '@/types/api'
 
 const MAX_PDF_BYTES = 50 * 1024 * 1024
+const SESSION_STORAGE_KEY = 'chemextract-agent-session-id'
 const TERMINAL_STATUSES = new Set<TaskStatus>([
   'completed',
   'completed_with_review',
@@ -42,8 +45,17 @@ function welcomeMessage(): ChatMessage {
   }
 }
 
+function newSessionId(): string {
+  return `session-${crypto.randomUUID()}`
+}
+
+function initialSessionId(): string {
+  if (typeof window === 'undefined') return newSessionId()
+  return window.localStorage.getItem(SESSION_STORAGE_KEY) ?? newSessionId()
+}
+
 export function useAgentConversation(client: ChemExtractClient = apiClient, pollIntervalMs = 1500) {
-  const sessionId = ref(`session-${crypto.randomUUID()}`)
+  const sessionId = ref(initialSessionId())
   const messages = ref<ChatMessage[]>([welcomeMessage()])
   const draft = ref('')
   const file = ref<File | null>(null)
@@ -51,6 +63,8 @@ export function useAgentConversation(client: ChemExtractClient = apiClient, poll
   const task = ref<TaskAcceptedResponse | null>(null)
   const progress = ref<TaskStatusResponse | null>(null)
   const results = ref<TaskResultsResponse | null>(null)
+  const plan = ref<ExtractionRequestDraft | null>(null)
+  const conversationStage = ref<ConversationStage>('idle')
   const phase = ref<ConversationPhase>('idle')
   const requestId = ref<string | null>(null)
   let pollTimer: ReturnType<typeof setTimeout> | null = null
@@ -106,6 +120,8 @@ export function useAgentConversation(client: ChemExtractClient = apiClient, poll
         skill: response.skill,
         suggestions: response.suggestions,
       })
+      plan.value = response.plan
+      conversationStage.value = response.stage
       if (response.task) {
         task.value = response.task
         results.value = null
@@ -114,7 +130,14 @@ export function useAgentConversation(client: ChemExtractClient = apiClient, poll
         phase.value = 'running'
         await refresh()
       } else {
-        phase.value = task.value && !results.value ? 'running' : results.value ? 'done' : 'idle'
+        phase.value =
+          response.stage === 'running'
+            ? 'running'
+            : task.value && !results.value
+              ? 'running'
+              : results.value
+                ? 'done'
+                : 'idle'
       }
     } catch (cause) {
       captureError(cause)
@@ -129,6 +152,10 @@ export function useAgentConversation(client: ChemExtractClient = apiClient, poll
       if (TERMINAL_STATUSES.has(progress.value.status)) {
         results.value = await client.getTaskResults(task.value.task_id)
         phase.value = 'done'
+        conversationStage.value =
+          progress.value.status === 'completed' || progress.value.status === 'completed_with_review'
+            ? 'completed'
+            : 'needs_review'
         announceCompletion()
         return
       }
@@ -158,7 +185,10 @@ export function useAgentConversation(client: ChemExtractClient = apiClient, poll
 
   function reset(): void {
     clearPoll()
-    sessionId.value = `session-${crypto.randomUUID()}`
+    sessionId.value = newSessionId()
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(SESSION_STORAGE_KEY, sessionId.value)
+    }
     messages.value = [welcomeMessage()]
     draft.value = ''
     file.value = null
@@ -166,6 +196,8 @@ export function useAgentConversation(client: ChemExtractClient = apiClient, poll
     task.value = null
     progress.value = null
     results.value = null
+    plan.value = null
+    conversationStage.value = 'idle'
     phase.value = 'idle'
     requestId.value = null
     announcedTaskId = null
@@ -177,6 +209,8 @@ export function useAgentConversation(client: ChemExtractClient = apiClient, poll
     task.value = null
     progress.value = null
     results.value = null
+    plan.value = null
+    conversationStage.value = 'idle'
     phase.value = 'idle'
     announcedTaskId = null
   }
@@ -203,6 +237,43 @@ export function useAgentConversation(client: ChemExtractClient = apiClient, poll
     pollTimer = null
   }
 
+  async function restoreSession(): Promise<void> {
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(SESSION_STORAGE_KEY, sessionId.value)
+    }
+    try {
+      const snapshot = await client.getAgentSession(sessionId.value)
+      conversationStage.value = snapshot.stage
+      plan.value = snapshot.plan
+      if (snapshot.messages.length > 0) {
+        messages.value = snapshot.messages.map((message) => ({
+          id: message.message_id,
+          role: message.role,
+          content: message.content,
+          skill: message.skill ?? undefined,
+        }))
+      }
+      if (snapshot.active_paper_id) {
+        paper.value = await client.getPaper(snapshot.active_paper_id)
+      }
+      if (snapshot.active_task_id && snapshot.active_paper_id) {
+        task.value = {
+          task_id: snapshot.active_task_id,
+          paper_id: snapshot.active_paper_id,
+          status: 'queued',
+          queue_message_id: 'restored-session',
+          deduplicated: true,
+        }
+        phase.value = 'running'
+        await refresh()
+      }
+    } catch (cause) {
+      if (cause instanceof ApiRequestError && cause.status === 404) return
+      captureError(cause)
+    }
+  }
+
+  onMounted(() => void restoreSession())
   onUnmounted(clearPoll)
 
   return {
@@ -214,6 +285,8 @@ export function useAgentConversation(client: ChemExtractClient = apiClient, poll
     task,
     progress,
     results,
+    plan,
+    conversationStage,
     phase,
     requestId,
     canSend,
@@ -221,5 +294,6 @@ export function useAgentConversation(client: ChemExtractClient = apiClient, poll
     send,
     refresh,
     reset,
+    restoreSession,
   }
 }

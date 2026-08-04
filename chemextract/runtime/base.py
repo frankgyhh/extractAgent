@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Protocol
 
+from chemextract.conversation import ConversationState
 from chemextract.runtime.contracts import QueueMessage, TaskLease, TaskProgress
 from chemextract.schemas import AgentState, ExtractionTask, RetrievalHit, RetrievalRequest
 
@@ -42,6 +43,12 @@ class RuntimeStore(Protocol):
     async def get_checkpoint(self, task_id: str) -> AgentState | None: ...
 
     async def delete_checkpoint(self, task_id: str) -> bool: ...
+
+    async def save_conversation_state(self, state: ConversationState) -> None: ...
+
+    async def get_conversation_state(self, session_id: str) -> ConversationState | None: ...
+
+    async def delete_conversation_state(self, session_id: str) -> bool: ...
 
     async def get_retrieval_cache(
         self,

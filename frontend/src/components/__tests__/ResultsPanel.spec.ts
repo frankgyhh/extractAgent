@@ -7,11 +7,13 @@ import type { TaskResultsResponse } from '@/types/api'
 
 const client: ChemExtractClient = {
   uploadPaper: vi.fn<ChemExtractClient['uploadPaper']>(),
+  getPaper: vi.fn<ChemExtractClient['getPaper']>(),
   createTask: vi.fn<ChemExtractClient['createTask']>(),
   getTaskStatus: vi.fn<ChemExtractClient['getTaskStatus']>(),
   getTaskResults: vi.fn<ChemExtractClient['getTaskResults']>(),
   getHealth: vi.fn<ChemExtractClient['getHealth']>(),
   sendAgentMessage: vi.fn<ChemExtractClient['sendAgentMessage']>(),
+  getAgentSession: vi.fn<ChemExtractClient['getAgentSession']>(),
   exportUrl: (taskId, format) => `/api/v1/tasks/${taskId}/exports/${format}`,
 }
 

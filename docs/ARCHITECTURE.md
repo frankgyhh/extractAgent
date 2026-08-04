@@ -74,8 +74,8 @@ flowchart TD
 | PaddleOCR | 将扫描页面转换为带置信度的文字与版面内容 |
 | Chroma | 存储文档向量并执行 Dense 语义检索 |
 | BM25 | 对化学式、型号、数值、单位和专业词进行关键词检索 |
-| Redis | 保存运行状态、检索缓存、短期上下文和重复解析锁 |
-| MySQL | 持久化论文、任务、实验记录、字段和证据 |
+| Redis | 保存任务队列、最近会话、计划与Agent Checkpoint、检索缓存和处理锁 |
+| MySQL | 持久化会话消息、论文、任务、实验记录、字段、证据和执行轨迹 |
 | FastAPI | 提供上传、任务、状态、结果、证据和导出接口 |
 | Worker | 消费Redis任务，在HTTP请求生命周期之外执行PDF/OCR、RAG和Agent工作流 |
 
@@ -234,17 +234,23 @@ PDF首次解析、索引构建、MySQL持久化、Redis状态更新和结果导�
 MySQL 第一版表：
 
 - `papers`
+- `document_chunks`
 - `extraction_tasks`
+- `agent_events`
 - `experiment_records`
 - `extracted_fields`
 - `field_evidence`
+- `conversation_sessions`
+- `conversation_messages`
 
 Redis 第一版键空间：
 
-- `task:{task_id}:state`
-- `rag:{paper_hash}:{query_hash}:{index_version}`
-- `lock:paper:{paper_hash}`
-- `session:{session_id}`
+- `chemextract:tasks`
+- `chemextract:progress:{task_id}`
+- `chemextract:checkpoint:{task_id}`
+- `chemextract:conversation:{session_id}`
+- `chemextract:rag:{paper_id}:{request_fingerprint}`
+- `chemextract:lock:{task_id}`
 
 Chroma collection 按统一配置管理，所有记录都必须带 `paper_id` 和索引版本。论文内容发生变化时，以内容哈希生成新版本并使旧缓存失效。
 
@@ -252,14 +258,15 @@ Chroma collection 按统一配置管理，所有记录都必须带 `paper_id` �
 
 核心接口：
 
-- `POST /api/papers`
-- `POST /api/tasks`
-- `GET /api/tasks/{task_id}`
-- `GET /api/tasks/{task_id}/results`
-- `GET /api/evidence/{evidence_id}`
-- `GET /api/tasks/{task_id}/export`
+- `POST /api/v1/papers`
+- `POST /api/v1/agent/messages`
+- `GET /api/v1/agent/sessions/{session_id}`
+- `POST /api/v1/tasks`
+- `GET /api/v1/tasks/{task_id}`
+- `GET /api/v1/tasks/{task_id}/results`
+- `GET /api/v1/tasks/{task_id}/exports/{format}`
 
-基础 Web 页面由 FastAPI 提供静态 HTML/CSS/JavaScript，完成 PDF 上传、任务输入、状态查看、证据展开和结果下载；简历不强调具体前端框架。
+Vue 对话工作台负责 PDF 附件、计划确认、会话恢复、状态查看、证据展开和结果下载；FastAPI 只提供版本化 API，不执行耗时 PDF/OCR/RAG 任务。
 
 ## 12. 部署边界
 

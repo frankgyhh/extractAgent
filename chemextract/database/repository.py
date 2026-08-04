@@ -8,10 +8,20 @@ from sqlalchemy import delete, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from chemextract.conversation import (
+    ConversationIntent,
+    ConversationRole,
+    ConversationStage,
+    ConversationState,
+    ConversationTurn,
+    ExtractionRequestDraft,
+)
 from chemextract.core.errors import PersistenceConflictError, PersistenceError
 from chemextract.database.contracts import PaperManifest, PaperUpload, PersistedDocument
 from chemextract.database.models import (
     AgentEventRow,
+    ConversationMessageRow,
+    ConversationSessionRow,
     DocumentChunkRow,
     ExperimentRecordRow,
     ExtractedFieldRow,
@@ -247,6 +257,90 @@ class SqlAlchemyRepository:
                 filters=[TaskFilter.model_validate(value) for value in row.filters_json],
             )
 
+    async def save_conversation_state(self, state: ConversationState) -> None:
+        """Upsert the durable conversation projection without duplicating messages."""
+
+        async with transactional_session(self._session_factory) as session:
+            row = await session.get(ConversationSessionRow, state.session_id)
+            values = {
+                "stage": state.stage.value,
+                "active_paper_id": state.active_paper_id,
+                "active_task_id": state.active_task_id,
+                "draft_json": state.draft.model_dump(mode="json") if state.draft else None,
+                "summary": state.summary,
+                "updated_at": state.updated_at,
+            }
+            if row is None:
+                session.add(ConversationSessionRow(session_id=state.session_id, **values))
+            else:
+                for name, value in values.items():
+                    setattr(row, name, value)
+
+    async def get_conversation_state(self, session_id: str) -> ConversationState | None:
+        async with self._session_factory() as session:
+            row = await session.get(ConversationSessionRow, session_id)
+            if row is None:
+                return None
+            message_rows = list(
+                await session.scalars(
+                    select(ConversationMessageRow)
+                    .where(ConversationMessageRow.session_id == session_id)
+                    .order_by(ConversationMessageRow.created_at.desc())
+                    .limit(20)
+                )
+            )
+            return ConversationState(
+                session_id=row.session_id,
+                stage=ConversationStage(row.stage),
+                active_paper_id=row.active_paper_id,
+                active_task_id=row.active_task_id,
+                draft=(
+                    ExtractionRequestDraft.model_validate(row.draft_json)
+                    if row.draft_json is not None
+                    else None
+                ),
+                summary=row.summary,
+                recent_messages=[_conversation_turn(item) for item in reversed(message_rows)],
+                updated_at=row.updated_at,
+            )
+
+    async def append_conversation_message(self, turn: ConversationTurn) -> bool:
+        async with transactional_session(self._session_factory) as session:
+            if await session.get(ConversationSessionRow, turn.session_id) is None:
+                raise PersistenceError(f"Conversation '{turn.session_id}' is not registered")
+            existing = await session.get(ConversationMessageRow, turn.message_id)
+            if existing is not None:
+                if _conversation_identity(_conversation_turn(existing)) == _conversation_identity(
+                    turn
+                ):
+                    return False
+                raise PersistenceConflictError(
+                    f"Message ID '{turn.message_id}' has conflicting content"
+                )
+            session.add(
+                ConversationMessageRow(
+                    message_id=turn.message_id,
+                    session_id=turn.session_id,
+                    role=turn.role.value,
+                    content=turn.content,
+                    intent=turn.intent.value if turn.intent is not None else None,
+                    skill=turn.skill,
+                    created_at=turn.created_at,
+                )
+            )
+        return True
+
+    async def list_conversation_messages(self, session_id: str) -> list[ConversationTurn]:
+        async with self._session_factory() as session:
+            rows = list(
+                await session.scalars(
+                    select(ConversationMessageRow)
+                    .where(ConversationMessageRow.session_id == session_id)
+                    .order_by(ConversationMessageRow.created_at, ConversationMessageRow.message_id)
+                )
+            )
+        return [_conversation_turn(row) for row in rows]
+
     async def save_agent_state(self, state: AgentState) -> None:
         async with transactional_session(self._session_factory) as session:
             row = await session.get(ExtractionTaskRow, state.task.task_id)
@@ -390,6 +484,34 @@ def _chunk_values(chunk: DocumentChunk, index_version: str) -> dict[str, object]
         "block_ids_json": chunk.block_ids,
         "chunk_metadata_json": chunk.metadata,
     }
+
+
+def _conversation_turn(row: ConversationMessageRow) -> ConversationTurn:
+    created_at = (
+        row.created_at
+        if row.created_at.tzinfo is not None
+        else row.created_at.replace(tzinfo=UTC)
+    )
+    return ConversationTurn(
+        message_id=row.message_id,
+        session_id=row.session_id,
+        role=ConversationRole(row.role),
+        content=row.content,
+        intent=ConversationIntent(row.intent) if row.intent is not None else None,
+        skill=row.skill,
+        created_at=created_at,
+    )
+
+
+def _conversation_identity(turn: ConversationTurn) -> tuple[object, ...]:
+    return (
+        turn.message_id,
+        turn.session_id,
+        turn.role,
+        turn.content,
+        turn.intent,
+        turn.skill,
+    )
 
 
 def _upload_identity(row: PaperRow) -> dict[str, str]:

@@ -19,6 +19,8 @@ class ConversationIntent(StrEnum):
     EXPORT = "export"
     STATUS = "status"
     CLARIFICATION = "clarification"
+    CONFIRMATION = "confirmation"
+    CANCELLATION = "cancellation"
 
 
 class SkillDecision(StrictSchema):
@@ -31,6 +33,8 @@ _CAPABILITY_TERMS = (
     "可以抽取",
     "支持什么",
     "哪些字段",
+    "什么参数",
+    "哪些参数",
     "有什么功能",
     "你能做什么",
     "help",
@@ -40,12 +44,24 @@ _EVIDENCE_TERMS = ("证据", "原文", "哪一页", "出处", "来源", "为什�
 _EXPORT_TERMS = ("导出", "下载", "excel", "xlsx", "json")
 _STATUS_TERMS = ("进度", "状态", "到哪", "完成了吗", "还要多久", "status", "progress")
 _EXTRACTION_TERMS = ("抽取", "提取", "识别", "筛选", "查找", "找出", "extract")
+_CONFIRMATION_TERMS = ("确认", "开始执行", "开始抽取", "按这个抽取", "没问题", "就这样")
+_CANCELLATION_TERMS = ("取消", "停止", "不要抽取", "放弃")
 
 
-def route_skill(*, message: str, has_paper: bool, has_task: bool) -> SkillDecision:
+def route_skill(
+    *,
+    message: str,
+    has_paper: bool,
+    has_task: bool,
+    awaiting_confirmation: bool = False,
+) -> SkillDecision:
     """Select one bounded skill without allowing free-form tool execution."""
 
     normalized = message.casefold().strip()
+    if awaiting_confirmation and any(term in normalized for term in _CANCELLATION_TERMS):
+        return SkillDecision(intent=ConversationIntent.CANCELLATION, skill="plan_cancellation")
+    if awaiting_confirmation and any(term in normalized for term in _CONFIRMATION_TERMS):
+        return SkillDecision(intent=ConversationIntent.CONFIRMATION, skill="plan_confirmation")
     if any(term in normalized for term in _CAPABILITY_TERMS):
         return SkillDecision(
             intent=ConversationIntent.CAPABILITIES,

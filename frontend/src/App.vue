@@ -85,7 +85,12 @@ onMounted(async () => {
         </div>
 
         <div class="context-column">
-          <TaskProgressPanel :paper="workflow.paper.value" :progress="workflow.progress.value" />
+          <TaskProgressPanel
+            :paper="workflow.paper.value"
+            :progress="workflow.progress.value"
+            :plan="workflow.plan.value"
+            :conversation-stage="workflow.conversationStage.value"
+          />
           <aside class="boundary-note">
             <span>ENGINEERING BOUNDARY</span>
             <p>FastAPI 仅接收请求；PDF、OCR、RAG 与 Agent 由 Redis 队列后的独立 Worker 执行。</p>

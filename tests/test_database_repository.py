@@ -15,6 +15,14 @@ from sqlalchemy.dialects import mysql
 from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlalchemy.schema import CreateTable
 
+from chemextract.conversation import (
+    ConversationIntent,
+    ConversationRole,
+    ConversationStage,
+    ConversationState,
+    ConversationTurn,
+    ExtractionRequestDraft,
+)
 from chemextract.core.errors import PersistenceError
 from chemextract.database import (
     Base,
@@ -185,6 +193,53 @@ def test_uploaded_paper_can_receive_a_task_before_parsing() -> None:
     asyncio.run(scenario())
 
 
+def test_conversation_state_and_messages_are_durable() -> None:
+    async def scenario() -> None:
+        repository, engine = await repository_fixture()
+        await repository.register_paper_upload(upload())
+        state = ConversationState(
+            session_id="session-durable-0001",
+            stage=ConversationStage.AWAITING_CONFIRMATION,
+            active_paper_id="paper-1",
+            draft=ExtractionRequestDraft(
+                instruction="提取催化剂和产率",
+                requested_fields=[FieldName.CATALYST, FieldName.YIELD],
+            ),
+        )
+        user_turn = ConversationTurn(
+            message_id="message-durable-0001",
+            session_id=state.session_id,
+            role=ConversationRole.USER,
+            content="提取催化剂和产率",
+            intent=ConversationIntent.EXTRACTION,
+        )
+        assistant_turn = ConversationTurn(
+            message_id="reply-message-durable-0001",
+            session_id=state.session_id,
+            role=ConversationRole.ASSISTANT,
+            content="请确认抽取计划",
+            intent=ConversationIntent.EXTRACTION,
+            skill="extraction_plan",
+        )
+
+        await repository.save_conversation_state(state)
+        assert await repository.append_conversation_message(user_turn) is True
+        assert await repository.append_conversation_message(assistant_turn) is True
+        assert await repository.append_conversation_message(user_turn) is False
+
+        restored = await repository.get_conversation_state(state.session_id)
+        assert restored is not None
+        assert restored.draft == state.draft
+        assert restored.recent_messages == [user_turn, assistant_turn]
+        assert await repository.list_conversation_messages(state.session_id) == [
+            user_turn,
+            assistant_turn,
+        ]
+        await engine.dispose()
+
+    asyncio.run(scenario())
+
+
 def test_hash_collision_and_conflicting_task_identity_are_rejected() -> None:
     async def scenario() -> None:
         repository, engine = await repository_fixture()
@@ -259,6 +314,8 @@ def test_all_models_compile_for_mysql_dialect() -> None:
 
     assert set(statements) == {
         "agent_events",
+        "conversation_messages",
+        "conversation_sessions",
         "document_chunks",
         "experiment_records",
         "extracted_fields",

@@ -1,12 +1,20 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 
-import type { PaperResponse, TaskStatusResponse } from '@/types/api'
+import { FIELD_LABELS } from '@/constants/fields'
+import type {
+  ConversationStage,
+  ExtractionRequestDraft,
+  PaperResponse,
+  TaskStatusResponse,
+} from '@/types/api'
 import { STATUS_LABELS } from '@/utils/format'
 
 const props = defineProps<{
   paper: PaperResponse | null
   progress: TaskStatusResponse | null
+  plan: ExtractionRequestDraft | null
+  conversationStage: ConversationStage
 }>()
 
 const stages = [
@@ -53,6 +61,26 @@ const currentIndex = computed(() => {
       </div>
     </div>
 
+    <div v-if="plan" class="plan-preview">
+      <div class="plan-preview-heading">
+        <span>CHECKPOINT · 等待确认</span>
+        <strong>{{ plan.uses_default_fields ? '默认字段方案' : '自定义字段方案' }}</strong>
+      </div>
+      <div class="plan-field-list">
+        <span v-for="field in plan.requested_fields" :key="field">
+          {{ FIELD_LABELS[field] }}
+        </span>
+      </div>
+      <small>
+        {{ plan.filters.length ? `${plan.filters.length} 个筛选条件` : '无筛选条件' }} ·
+        确认前不会启动 Worker
+      </small>
+    </div>
+
+    <div v-else-if="conversationStage === 'idle' && paper" class="plan-empty">
+      PDF 已绑定到会话。请通过对话询问能力或生成抽取计划。
+    </div>
+
     <div v-if="progress" class="progress-meter">
       <div class="progress-copy">
         <strong>{{ progress.percent }}%</strong>
@@ -79,7 +107,7 @@ const currentIndex = computed(() => {
       </li>
     </ol>
 
-    <div v-if="!progress" class="workflow-empty">
+    <div v-if="!progress && !plan" class="workflow-empty">
       <p>任务启动后，这里会显示独立 Worker 的实时执行阶段。</p>
       <span>API 接收任务</span><i>→</i><span>Redis 队列</span><i>→</i><span>Worker 执行</span>
     </div>

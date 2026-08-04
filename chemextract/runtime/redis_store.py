@@ -13,6 +13,7 @@ from pydantic import TypeAdapter, ValidationError
 from redis.asyncio import Redis
 from redis.exceptions import RedisError, ResponseError
 
+from chemextract.conversation import ConversationState
 from chemextract.core.errors import RuntimeStateError
 from chemextract.core.settings import Settings
 from chemextract.runtime.contracts import QueueMessage, TaskLease, TaskProgress
@@ -254,6 +255,29 @@ class RedisRuntimeStore:
         deleted = await self._call(
             self._client.delete(self._key("checkpoint", task_id)),
             "delete Agent checkpoint",
+        )
+        return deleted == 1
+
+    async def save_conversation_state(self, state: ConversationState) -> None:
+        await self._set_json(
+            self._key("conversation", state.session_id),
+            state.model_dump_json(),
+            self._task_ttl_seconds,
+        )
+
+    async def get_conversation_state(self, session_id: str) -> ConversationState | None:
+        payload = await self._get(self._key("conversation", session_id))
+        if payload is None:
+            return None
+        try:
+            return ConversationState.model_validate_json(payload)
+        except ValidationError as error:
+            raise RuntimeStateError("Stored conversation state is invalid") from error
+
+    async def delete_conversation_state(self, session_id: str) -> bool:
+        deleted = await self._call(
+            self._client.delete(self._key("conversation", session_id)),
+            "delete conversation state",
         )
         return deleted == 1
 

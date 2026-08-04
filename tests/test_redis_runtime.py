@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from redis.exceptions import RedisError, ResponseError
 
+from chemextract.conversation import ConversationStage, ConversationState
 from chemextract.core.errors import RuntimeStateError
 from chemextract.core.settings import Settings
 from chemextract.runtime import (
@@ -258,6 +259,26 @@ def test_progress_and_agent_checkpoint_round_trip_with_ttl() -> None:
         assert client.ttls["chemextract:checkpoint:task-1"] == ("ex", 3600)
         assert await store.delete_checkpoint("task-1") is True
         assert await store.get_checkpoint("task-1") is None
+
+    asyncio.run(scenario())
+
+
+def test_conversation_state_round_trip_uses_task_ttl() -> None:
+    async def scenario() -> None:
+        client = FakeRedisClient()
+        store = RedisRuntimeStore(client, task_ttl_seconds=3600)
+        state = ConversationState(
+            session_id="session-memory-0001",
+            stage=ConversationStage.AWAITING_CONFIRMATION,
+            active_paper_id="paper-1",
+        )
+
+        await store.save_conversation_state(state)
+        assert await store.get_conversation_state(state.session_id) == state
+        key = "chemextract:conversation:session-memory-0001"
+        assert client.ttls[key] == ("ex", 3600)
+        assert await store.delete_conversation_state(state.session_id) is True
+        assert await store.get_conversation_state(state.session_id) is None
 
     asyncio.run(scenario())
 

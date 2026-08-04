@@ -95,6 +95,41 @@ class ExtractionTaskRow(TimestampMixin, Base):
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class ConversationSessionRow(TimestampMixin, Base):
+    __tablename__ = "conversation_sessions"
+    __table_args__ = (Index("ix_conversation_sessions_stage", "stage"),)
+
+    session_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    stage: Mapped[str] = mapped_column(String(40), nullable=False)
+    active_paper_id: Mapped[str | None] = mapped_column(
+        String(128), ForeignKey("papers.paper_id", ondelete="RESTRICT")
+    )
+    active_task_id: Mapped[str | None] = mapped_column(
+        String(128), ForeignKey("extraction_tasks.task_id", ondelete="RESTRICT")
+    )
+    draft_json: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    summary: Mapped[str] = mapped_column(Text, default="", nullable=False)
+
+
+class ConversationMessageRow(Base):
+    __tablename__ = "conversation_messages"
+    __table_args__ = (
+        Index("ix_conversation_messages_session_created", "session_id", "created_at"),
+    )
+
+    message_id: Mapped[str] = mapped_column(String(191), primary_key=True)
+    session_id: Mapped[str] = mapped_column(
+        String(128),
+        ForeignKey("conversation_sessions.session_id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    role: Mapped[str] = mapped_column(String(20), nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    intent: Mapped[str | None] = mapped_column(String(40))
+    skill: Mapped[str | None] = mapped_column(String(128))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 class ExperimentRecordRow(TimestampMixin, Base):
     __tablename__ = "experiment_records"
     __table_args__ = (Index("ix_experiment_records_task", "task_id"),)

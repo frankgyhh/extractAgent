@@ -3,6 +3,7 @@ import type {
   AgentMessageResponse,
   ApiErrorDetail,
   CreateTaskRequest,
+  ConversationSessionResponse,
   HealthResponse,
   PaperResponse,
   TaskAcceptedResponse,
@@ -31,11 +32,13 @@ export class ApiRequestError extends Error {
 
 export interface ChemExtractClient {
   uploadPaper(file: File): Promise<PaperResponse>
+  getPaper(paperId: string): Promise<PaperResponse>
   createTask(payload: CreateTaskRequest, idempotencyKey: string): Promise<TaskAcceptedResponse>
   getTaskStatus(taskId: string): Promise<TaskStatusResponse>
   getTaskResults(taskId: string): Promise<TaskResultsResponse>
   getHealth(): Promise<HealthResponse>
   sendAgentMessage(payload: AgentMessageRequest): Promise<AgentMessageResponse>
+  getAgentSession(sessionId: string): Promise<ConversationSessionResponse>
   exportUrl(taskId: string, format: 'json' | 'xlsx'): string
 }
 
@@ -46,6 +49,10 @@ export class HttpChemExtractClient implements ChemExtractClient {
     const body = new FormData()
     body.append('file', file)
     return this.request<PaperResponse>('/api/v1/papers', { method: 'POST', body })
+  }
+
+  async getPaper(paperId: string): Promise<PaperResponse> {
+    return this.request<PaperResponse>(`/api/v1/papers/${encodeURIComponent(paperId)}`)
   }
 
   async createTask(
@@ -80,6 +87,12 @@ export class HttpChemExtractClient implements ChemExtractClient {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     })
+  }
+
+  async getAgentSession(sessionId: string): Promise<ConversationSessionResponse> {
+    return this.request<ConversationSessionResponse>(
+      `/api/v1/agent/sessions/${encodeURIComponent(sessionId)}`,
+    )
   }
 
   exportUrl(taskId: string, format: 'json' | 'xlsx'): string {

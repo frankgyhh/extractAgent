@@ -83,6 +83,8 @@ describe('HttpChemExtractClient', () => {
           skill: 'capability_guide',
           reply: 'Supported fields',
           task: null,
+          stage: 'idle',
+          plan: null,
           suggestions: [],
         }),
         { status: 200, headers: { 'Content-Type': 'application/json' } },

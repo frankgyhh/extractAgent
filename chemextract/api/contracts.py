@@ -6,6 +6,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Protocol
 
+from chemextract.conversation import ConversationState, ConversationTurn, SemanticInterpreter
 from chemextract.core import ProjectPaths, Settings
 from chemextract.database import PaperUpload, PersistedDocument
 from chemextract.runtime import TaskProgress
@@ -27,6 +28,14 @@ class ApiRepository(Protocol):
 
     async def get_experiment_records(self, task_id: str) -> list[ExperimentRecord]: ...
 
+    async def save_conversation_state(self, state: ConversationState) -> None: ...
+
+    async def get_conversation_state(self, session_id: str) -> ConversationState | None: ...
+
+    async def append_conversation_message(self, turn: ConversationTurn) -> bool: ...
+
+    async def list_conversation_messages(self, session_id: str) -> list[ConversationTurn]: ...
+
 
 class ApiRuntime(Protocol):
     async def ping(self) -> None: ...
@@ -34,6 +43,10 @@ class ApiRuntime(Protocol):
     async def enqueue(self, task: ExtractionTask) -> str: ...
 
     async def get_progress(self, task_id: str) -> TaskProgress | None: ...
+
+    async def save_conversation_state(self, state: ConversationState) -> None: ...
+
+    async def get_conversation_state(self, session_id: str) -> ConversationState | None: ...
 
 
 @dataclass(slots=True)
@@ -44,6 +57,7 @@ class ApiServices:
     runtime: ApiRuntime
     paths: ProjectPaths
     settings: Settings
+    conversation_interpreter: SemanticInterpreter | None = None
     close_callback: Callable[[], Awaitable[None]] | None = None
 
     async def close(self) -> None:

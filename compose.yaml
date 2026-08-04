@@ -101,7 +101,11 @@ services:
       dockerfile: Dockerfile
       target: api
     restart: unless-stopped
-    environment: *app-environment
+    environment:
+      <<: *app-environment
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:?Set DEEPSEEK_API_KEY in .env}
+      DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com}
+      DEEPSEEK_MODEL: ${DEEPSEEK_MODEL:-deepseek-v4-flash}
     volumes:
       - app_data:/app/data
     ports:
