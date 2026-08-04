@@ -11,6 +11,7 @@ const client: ChemExtractClient = {
   getTaskStatus: vi.fn<ChemExtractClient['getTaskStatus']>(),
   getTaskResults: vi.fn<ChemExtractClient['getTaskResults']>(),
   getHealth: vi.fn<ChemExtractClient['getHealth']>(),
+  sendAgentMessage: vi.fn<ChemExtractClient['sendAgentMessage']>(),
   exportUrl: (taskId, format) => `/api/v1/tasks/${taskId}/exports/${format}`,
 }
 

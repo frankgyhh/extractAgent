@@ -1,4 +1,6 @@
 import type {
+  AgentMessageRequest,
+  AgentMessageResponse,
   ApiErrorDetail,
   CreateTaskRequest,
   HealthResponse,
@@ -33,6 +35,7 @@ export interface ChemExtractClient {
   getTaskStatus(taskId: string): Promise<TaskStatusResponse>
   getTaskResults(taskId: string): Promise<TaskResultsResponse>
   getHealth(): Promise<HealthResponse>
+  sendAgentMessage(payload: AgentMessageRequest): Promise<AgentMessageResponse>
   exportUrl(taskId: string, format: 'json' | 'xlsx'): string
 }
 
@@ -69,6 +72,14 @@ export class HttpChemExtractClient implements ChemExtractClient {
 
   async getHealth(): Promise<HealthResponse> {
     return this.request<HealthResponse>('/health/ready')
+  }
+
+  async sendAgentMessage(payload: AgentMessageRequest): Promise<AgentMessageResponse> {
+    return this.request<AgentMessageResponse>('/api/v1/agent/messages', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
   }
 
   exportUrl(taskId: string, format: 'json' | 'xlsx'): string {

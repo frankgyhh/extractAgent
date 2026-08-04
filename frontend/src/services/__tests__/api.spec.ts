@@ -73,6 +73,38 @@ describe('HttpChemExtractClient', () => {
     expect(new Headers(request?.headers).get('Idempotency-Key')).toBe('request-key-123')
   })
 
+  it('sends conversation context through the Agent message endpoint', async () => {
+    fetchMock.mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          session_id: 'session-1',
+          message_id: 'reply-message-1',
+          intent: 'capabilities',
+          skill: 'capability_guide',
+          reply: 'Supported fields',
+          task: null,
+          suggestions: [],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    )
+    const client = new HttpChemExtractClient()
+
+    await client.sendAgentMessage({
+      session_id: 'session-1',
+      message_id: 'message-1',
+      message: '你能抽取什么？',
+    })
+
+    const [url, request] = fetchMock.mock.calls[0] ?? []
+    expect(url).toBe('/api/v1/agent/messages')
+    expect(request?.method).toBe('POST')
+    expect(JSON.parse(String(request?.body))).toMatchObject({
+      session_id: 'session-1',
+      message: '你能抽取什么？',
+    })
+  })
+
   it('preserves structured backend error details', async () => {
     fetchMock.mockResolvedValue(
       new Response(

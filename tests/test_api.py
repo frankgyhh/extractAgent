@@ -1,3 +1,4 @@
+# ruff: noqa: RUF001
 """HTTP contract tests with no MySQL, Redis, OCR, RAG, or LLM process."""
 
 from __future__ import annotations
@@ -191,6 +192,52 @@ class ApiTests(unittest.TestCase):
         )
         self.assertEqual(conflict.status_code, 409)
         self.assertEqual(conflict.json()["detail"]["code"], "persistence_conflict")
+
+    def test_agent_chat_explains_capabilities_and_requires_an_attachment(self) -> None:
+        base = {
+            "session_id": "session-browser-0001",
+            "message_id": "message-browser-0001",
+        }
+        capabilities = self.client.post(
+            "/api/v1/agent/messages",
+            json={**base, "message": "你能抽取哪些字段？"},
+        )
+        clarification = self.client.post(
+            "/api/v1/agent/messages",
+            json={
+                **base,
+                "message_id": "message-browser-0002",
+                "message": "请提取催化剂和反应温度",
+            },
+        )
+
+        self.assertEqual(capabilities.status_code, 200)
+        self.assertEqual(capabilities.json()["skill"], "capability_guide")
+        self.assertIn("扫描型", capabilities.json()["reply"])
+        self.assertEqual(clarification.json()["intent"], "clarification")
+        self.assertIn("附加", clarification.json()["reply"])
+
+    def test_agent_chat_turn_creates_async_extraction_task(self) -> None:
+        paper = self.upload_pdf()
+        response = self.client.post(
+            "/api/v1/agent/messages",
+            json={
+                "session_id": "session-browser-0002",
+                "message_id": "message-browser-0003",
+                "message": "提取催化剂、温度和产率，并返回原文证据",
+                "paper_id": paper["paper_id"],
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertEqual(payload["intent"], "extraction")
+        self.assertEqual(payload["skill"], "experiment_extraction")
+        self.assertEqual(payload["task"]["status"], "queued")
+        task = self.repository.tasks[payload["task"]["task_id"]]
+        self.assertEqual(task.instruction, "提取催化剂、温度和产率，并返回原文证据")
+        self.assertEqual(task.requested_fields, [])
+        self.assertEqual(len(self.runtime.enqueued), 1)
 
     def test_retry_recovers_after_redis_enqueue_failure(self) -> None:
         paper = self.upload_pdf()

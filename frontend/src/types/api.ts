@@ -175,6 +175,27 @@ export interface HealthResponse {
   dependencies: Record<string, string>
 }
 
+export type ConversationIntent =
+  'capabilities' | 'extraction' | 'evidence' | 'export' | 'status' | 'clarification'
+
+export interface AgentMessageRequest {
+  session_id: string
+  message_id: string
+  message: string
+  paper_id?: string | null
+  task_id?: string | null
+}
+
+export interface AgentMessageResponse {
+  session_id: string
+  message_id: string
+  intent: ConversationIntent
+  skill: string
+  reply: string
+  task: TaskAcceptedResponse | null
+  suggestions: string[]
+}
+
 export interface ApiErrorDetail {
   code: string
   message: string

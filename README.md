@@ -13,6 +13,25 @@
 - [分阶段开发计划与验收标准](docs/DEVELOPMENT_PLAN.md)
 - [Pydantic字段、证据与任务协议](docs/SCHEMA_CONTRACTS.md)
 
+## 对话式 Agent 界面
+
+当前版本提供 Vue 对话工作台，所有用户任务从消息入口进入，PDF 作为会话附件而不是独立表单：
+
+- 无附件时可询问支持字段、扫描型 PDF 处理方式和系统能力；
+- 附加 PDF 后可用自然语言描述抽取字段、筛选条件与证据要求；
+- 抽取期间可查询任务状态，完成后可追问字段页码与原文证据并导出结果；
+- 对话路由只开放能力说明、实验抽取、状态查询、证据追溯和结果导出等有边界的 Skill；
+- DeepSeek 负责理解抽取目标和生成字段计划，LangGraph/ReAct 负责有状态执行，MCP 提供受控工具，Worker 执行 PDF、OCR、RAG 和抽取任务。
+
+本地启动：
+
+```powershell
+docker compose up --build -d
+```
+
+浏览器访问 `http://127.0.0.1:5173`。FastAPI 接口文档位于
+`http://127.0.0.1:8000/docs`，对话入口为 `POST /api/v1/agent/messages`。
+
 ## 新Agent开发环境
 
 新 `chemextract` 包使用uv管理的独立Python 3.11环境，不依赖旧Conda环境：
