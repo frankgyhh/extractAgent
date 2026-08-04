@@ -1,0 +1,195 @@
+name: chemextract-agent
+
+x-app-environment: &app-environment
+  CHEMEXTRACT_ENV: production
+  CHEMEXTRACT_LOG_LEVEL: ${CHEMEXTRACT_LOG_LEVEL:-INFO}
+  CHEMEXTRACT_DATA_DIR: /app/data
+  API_HOST: 0.0.0.0
+  API_PORT: 8000
+  API_MAX_UPLOAD_BYTES: ${API_MAX_UPLOAD_BYTES:-52428800}
+  CORS_ORIGINS: '["http://localhost:5173","http://127.0.0.1:5173"]'
+  MCP_SERVER_URL: http://mcp-server:8001/mcp
+  MCP_HOST: 0.0.0.0
+  MCP_PORT: 8001
+  CHROMA_MODE: http
+  CHROMA_HOST: chroma
+  CHROMA_PORT: 8000
+  CHROMA_SSL: "false"
+  REDIS_URL: redis://redis:6379/0
+  REDIS_TASK_TTL_SECONDS: ${REDIS_TASK_TTL_SECONDS:-604800}
+  REDIS_CACHE_TTL_SECONDS: ${REDIS_CACHE_TTL_SECONDS:-900}
+  REDIS_LOCK_TTL_SECONDS: ${REDIS_LOCK_TTL_SECONDS:-1800}
+  REDIS_STREAM_MAXLEN: ${REDIS_STREAM_MAXLEN:-10000}
+  REDIS_MAX_CONNECTIONS: ${REDIS_MAX_CONNECTIONS:-20}
+  REDIS_SOCKET_TIMEOUT_SECONDS: ${REDIS_SOCKET_TIMEOUT_SECONDS:-15}
+  MYSQL_HOST: mysql
+  MYSQL_PORT: 3306
+  MYSQL_DATABASE: ${MYSQL_DATABASE:-chemextract}
+  MYSQL_USER: ${MYSQL_USER:-chemextract}
+  MYSQL_PASSWORD: ${MYSQL_PASSWORD:-chemextract-local-dev}
+  XDG_CACHE_HOME: /app/.cache
+  PADDLE_PDX_CACHE_HOME: /app/.cache/paddlex
+
+services:
+  mysql:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-chemextract}
+      MYSQL_USER: ${MYSQL_USER:-chemextract}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-chemextract-local-dev}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-chemextract-root-local-dev}
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    networks:
+      - backend
+
+  redis:
+    image: redis:8.0-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    networks:
+      - backend
+
+  chroma:
+    image: chromadb/chroma:1.5.9
+    restart: unless-stopped
+    volumes:
+      - chroma_data:/data
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8000"]
+      interval: 15s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    networks:
+      - backend
+
+  migrate:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: api
+    environment: *app-environment
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      mysql:
+        condition: service_healthy
+    restart: "no"
+    networks:
+      - backend
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: api
+    restart: unless-stopped
+    environment: *app-environment
+    volumes:
+      - app_data:/app/data
+    ports:
+      - "8000:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:8000/health/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    networks:
+      - backend
+
+  mcp-server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: mcp
+    restart: unless-stopped
+    environment: *app-environment
+    volumes:
+      - app_data:/app/data
+      - model_cache:/app/.cache
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      chroma:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8001"]
+      interval: 15s
+      timeout: 5s
+      retries: 12
+      start_period: 90s
+    networks:
+      - backend
+
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: worker
+    restart: unless-stopped
+    environment:
+      <<: *app-environment
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:?Set DEEPSEEK_API_KEY in .env}
+      DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com}
+      DEEPSEEK_MODEL: ${DEEPSEEK_MODEL:-deepseek-v4-flash}
+    volumes:
+      - app_data:/app/data
+      - model_cache:/app/.cache
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      chroma:
+        condition: service_healthy
+      mcp-server:
+        condition: service_healthy
+    networks:
+      - backend
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "5173:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      - backend
+
+networks:
+  backend:
+    driver: bridge
+
+volumes:
+  app_data:
+  chroma_data:
+  model_cache:
+  mysql_data:
+  redis_data:

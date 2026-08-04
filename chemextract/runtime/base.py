@@ -20,7 +20,7 @@ class RuntimeStore(Protocol):
         *,
         consumer_name: str,
         count: int = 1,
-        block_ms: int = 5000,
+        block_ms: int = 1000,
     ) -> list[QueueMessage]: ...
 
     async def claim_stale(

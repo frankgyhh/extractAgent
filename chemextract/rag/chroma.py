@@ -20,6 +20,23 @@ from chemextract.schemas import (
 )
 
 
+def create_chroma_client(
+    *,
+    mode: str,
+    persist_directory: str | Path,
+    host: str,
+    port: int,
+    ssl: bool = False,
+) -> ClientAPI:
+    """Create either a local persistent client or a shared Chroma HTTP client."""
+
+    if mode == "embedded":
+        return chromadb.PersistentClient(path=Path(persist_directory))
+    if mode == "http":
+        return chromadb.HttpClient(host=host, port=port, ssl=ssl)
+    raise ValueError(f"Unsupported Chroma mode: {mode!r}")
+
+
 class ChromaDenseIndex:
     """Persist chunks in Chroma and query explicit cosine embeddings."""
 

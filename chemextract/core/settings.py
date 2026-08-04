@@ -1,6 +1,7 @@
 """Environment-backed application settings."""
 
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -45,8 +46,15 @@ class Settings(BaseSettings):
         default="http://mcp-server:8001/mcp",
         validation_alias="MCP_SERVER_URL",
     )
+    mcp_host: str = Field(default="127.0.0.1", validation_alias="MCP_HOST")
+    mcp_port: int = Field(default=8001, validation_alias="MCP_PORT", ge=1, le=65535)
+    chroma_mode: Literal["embedded", "http"] = Field(
+        default="embedded",
+        validation_alias="CHROMA_MODE",
+    )
     chroma_host: str = Field(default="chroma", validation_alias="CHROMA_HOST")
     chroma_port: int = Field(default=8000, validation_alias="CHROMA_PORT", ge=1, le=65535)
+    chroma_ssl: bool = Field(default=False, validation_alias="CHROMA_SSL")
     redis_url: str = Field(default="redis://redis:6379/0", validation_alias="REDIS_URL")
     redis_task_ttl_seconds: int = Field(
         default=604800,
@@ -72,6 +80,11 @@ class Settings(BaseSettings):
         default=20,
         validation_alias="REDIS_MAX_CONNECTIONS",
         ge=1,
+    )
+    redis_socket_timeout_seconds: float = Field(
+        default=15.0,
+        validation_alias="REDIS_SOCKET_TIMEOUT_SECONDS",
+        gt=1.0,
     )
 
     mysql_host: str = Field(default="mysql", validation_alias="MYSQL_HOST")

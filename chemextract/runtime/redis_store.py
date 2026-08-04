@@ -175,7 +175,7 @@ class RedisRuntimeStore:
         *,
         consumer_name: str,
         count: int = 1,
-        block_ms: int = 5000,
+        block_ms: int = 1000,
     ) -> list[QueueMessage]:
         payload = await self._call(
             self._client.xreadgroup(
@@ -380,6 +380,7 @@ def create_redis_runtime(settings: Settings | None = None) -> RedisRuntimeStore:
         resolved.redis_url,
         decode_responses=True,
         max_connections=resolved.redis_max_connections,
+        socket_timeout=resolved.redis_socket_timeout_seconds,
     )
     return RedisRuntimeStore(
         cast(AsyncRedisClient, client),

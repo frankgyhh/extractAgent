@@ -16,7 +16,7 @@ from chemextract.database import (
 )
 from chemextract.document import AdaptivePdfParser, LazyPaddleOcrEngine
 from chemextract.exporters import FileResultExporter
-from chemextract.rag import ChromaDefaultEmbeddingProvider, ChromaDenseIndex
+from chemextract.rag import ChromaDefaultEmbeddingProvider, ChromaDenseIndex, create_chroma_client
 from chemextract.runtime import create_redis_runtime
 from chemextract.worker.agent_runner import LiveAgentRunner
 from chemextract.worker.consumer import TaskWorker, WorkerConfig
@@ -32,9 +32,16 @@ async def run_worker(settings: Settings | None = None) -> None:
     engine = create_database_engine(build_mysql_url(resolved))
     repository = SqlAlchemyRepository(create_session_factory(engine))
     runtime = create_redis_runtime(resolved)
+    chroma_client = create_chroma_client(
+        mode=resolved.chroma_mode,
+        persist_directory=paths.indexes / "chroma",
+        host=resolved.chroma_host,
+        port=resolved.chroma_port,
+        ssl=resolved.chroma_ssl,
+    )
     dense_index = ChromaDenseIndex(
         embedding_provider=ChromaDefaultEmbeddingProvider(),
-        persist_directory=paths.indexes / "chroma",
+        client=chroma_client,
     )
     ingestor = DocumentIngestionService(
         repository=repository,

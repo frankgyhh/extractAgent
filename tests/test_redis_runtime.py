@@ -5,11 +5,18 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Mapping
 from typing import Any
+from unittest.mock import patch
 
 from redis.exceptions import RedisError, ResponseError
 
 from chemextract.core.errors import RuntimeStateError
-from chemextract.runtime import RedisRuntimeStore, TaskLease, TaskProgress
+from chemextract.core.settings import Settings
+from chemextract.runtime import (
+    RedisRuntimeStore,
+    TaskLease,
+    TaskProgress,
+    create_redis_runtime,
+)
 from chemextract.schemas import (
     AgentState,
     DocumentChunk,
@@ -160,6 +167,20 @@ class BrokenRedisClient(FakeRedisClient):
     async def get(self, name: str) -> str | None:
         del name
         raise RedisError("connection lost")
+
+
+def test_redis_factory_keeps_socket_timeout_above_queue_block_window() -> None:
+    settings = Settings(
+        _env_file=None,
+        REDIS_SOCKET_TIMEOUT_SECONDS=15,
+    )
+    with patch("chemextract.runtime.redis_store.Redis.from_url") as from_url:
+        from_url.return_value = FakeRedisClient()
+        create_redis_runtime(settings)
+
+    _, kwargs = from_url.call_args
+    assert kwargs["socket_timeout"] == 15
+    assert kwargs["socket_timeout"] > 1
 
 
 def make_task() -> ExtractionTask:

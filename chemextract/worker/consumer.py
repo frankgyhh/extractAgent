@@ -21,7 +21,7 @@ class QueueTaskProcessor(Protocol):
 class WorkerConfig:
     consumer_name: str
     batch_size: int = 1
-    block_ms: int = 5_000
+    block_ms: int = 1_000
     stale_after_ms: int = 15 * 60 * 1_000
     error_backoff_seconds: float = 2.0
 

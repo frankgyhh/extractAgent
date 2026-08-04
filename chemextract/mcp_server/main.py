@@ -19,6 +19,7 @@ from chemextract.rag import (
     ChromaDenseIndex,
     ChunkContextCatalog,
     HybridRetriever,
+    create_chroma_client,
 )
 from chemextract.services import InMemoryChemExtractTools, PersistentChemExtractTools
 
@@ -33,7 +34,13 @@ def build_local_backend(settings: Settings | None = None) -> InMemoryChemExtract
     sparse = BM25Index()
     dense = ChromaDenseIndex(
         embedding_provider=ChromaDefaultEmbeddingProvider(),
-        persist_directory=paths.indexes / "chroma",
+        client=create_chroma_client(
+            mode=resolved_settings.chroma_mode,
+            persist_directory=paths.indexes / "chroma",
+            host=resolved_settings.chroma_host,
+            port=resolved_settings.chroma_port,
+            ssl=resolved_settings.chroma_ssl,
+        ),
     )
     context = ChunkContextCatalog()
     hybrid = HybridRetriever(sparse_retriever=sparse, dense_retriever=dense)
@@ -61,7 +68,12 @@ def build_persistent_backend(
 
 
 def main() -> None:
-    server = create_mcp_server(build_persistent_backend())
+    settings = Settings()
+    server = create_mcp_server(
+        build_persistent_backend(settings),
+        host=settings.mcp_host,
+        port=settings.mcp_port,
+    )
     server.run(transport="streamable-http")
 
 
