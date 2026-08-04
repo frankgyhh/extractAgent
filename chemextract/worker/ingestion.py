@@ -9,7 +9,7 @@ from typing import Protocol
 
 from chemextract.core.errors import DocumentProcessingError
 from chemextract.database import PaperManifest, PaperUpload, PersistedDocument
-from chemextract.rag import DocumentChunker, compute_index_version
+from chemextract.rag import DocumentChunker, chunks_use_current_schema, compute_index_version
 from chemextract.schemas import DocumentChunk, ParsedDocument
 
 
@@ -80,11 +80,25 @@ class DocumentIngestionService:
             )
             if not chunks:
                 raise DocumentProcessingError("Persisted paper has no current document chunks")
-            await self._publish_indexes(upload.paper_id, chunks, persisted.manifest.index_version)
+            index_version = persisted.manifest.index_version
+            if not chunks_use_current_schema(chunks):
+                chunks = self._chunker.chunk(persisted.document.blocks)
+                if not chunks:
+                    raise DocumentProcessingError("Re-chunking persisted paper produced no chunks")
+                index_version = compute_index_version(chunks)
+                await self._publish_indexes(upload.paper_id, chunks, index_version)
+                manifest = persisted.manifest.model_copy(update={"index_version": index_version})
+                await self._repository.upsert_document(
+                    manifest,
+                    chunks,
+                    persisted.document,
+                )
+            else:
+                await self._publish_indexes(upload.paper_id, chunks, index_version)
             return IngestedPaper(
                 document=persisted.document,
                 chunks=tuple(chunks),
-                index_version=persisted.manifest.index_version,
+                index_version=index_version,
                 reused_snapshot=True,
             )
 

@@ -9,6 +9,8 @@ IDs, and return immediately.
 1. Claim one Redis Stream message and acquire its token-owned task lease.
 2. Load the immutable task and uploaded-PDF identity from MySQL.
 3. Reuse an existing parsed snapshot or run adaptive PDF/OCR parsing.
+   Legacy chunk snapshots are re-chunked in place when the chunk schema changes;
+   the source PDF is not parsed or OCRed again.
 4. Build normalized chunks, compute a content-derived index version, and only
    replace the Chroma paper index when that version is not already available.
 5. Persist the parsed snapshot and chunks so the MCP process can lazily rebuild

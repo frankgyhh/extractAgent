@@ -102,6 +102,7 @@ compose.yaml          # MySQL、Redis、Chroma、MCP、API、Worker、前端编�
 ## 运行时间优化
 
 - 已持久化 PDF 复用 MySQL 文档快照，不重复解析/OCR；
+- 旧 Chunk Schema 会在下次任务中基于文档快照自动重新切块，无需重新上传 PDF；
 - Chroma 中已存在相同 `index_version` 时不重复计算向量；
 - 版本化 Hybrid RAG 查询结果写入 Redis TTL 缓存；
 - Agent 先串行确定催化剂锚点，再在锚点内并行抽取其余字段，并通过可配置的工具/模型轮次上限终止异常循环。

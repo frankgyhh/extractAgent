@@ -9,6 +9,7 @@ from chemextract.core import ProjectPaths
 from chemextract.core.errors import DocumentProcessingError, ExportError, PersistenceError
 from chemextract.database import PaperManifest, PaperUpload, PersistedDocument
 from chemextract.exporters import ExportArtifacts, export_paths
+from chemextract.rag import CHUNK_SCHEMA_VERSION
 from chemextract.runtime import RedisRuntimeStore
 from chemextract.schemas import (
     AgentState,
@@ -275,6 +276,54 @@ def test_document_ingestion_reuses_snapshot_and_rebuilds_indexes() -> None:
         assert parser.calls == 1
         assert writer.versions == [first.index_version]
         assert repository.persisted is not None
+
+    asyncio.run(scenario())
+
+
+def test_ingestion_rechunks_legacy_snapshot_without_reparsing_pdf() -> None:
+    async def scenario() -> None:
+        repository = FakeWorkerRepository()
+        document = make_document()
+        upload = make_upload()
+        repository.persisted = PersistedDocument(
+            upload=upload,
+            manifest=PaperManifest(
+                **upload.model_dump(mode="json"),
+                page_count=document.page_count,
+                parse_status="completed",
+                index_version="legacy-v1",
+            ),
+            document=document,
+        )
+        repository.chunks = [
+            DocumentChunk(
+                chunk_id="legacy-chunk",
+                paper_id="paper-1",
+                pages=[1],
+                source_type=SourceType.TEXT,
+                content="legacy grouped content",
+                metadata={},
+            )
+        ]
+        parser = FakeParser()
+        writer = FakeIndexWriter()
+        service = DocumentIngestionService(
+            repository=repository,
+            parser=parser,
+            index_writers=[writer],
+        )
+
+        ingested = await service.ensure_ingested(upload)
+
+        assert ingested.reused_snapshot is True
+        assert parser.calls == 0
+        assert ingested.index_version != "legacy-v1"
+        assert all(
+            chunk.metadata.get("chunk_schema_version") == CHUNK_SCHEMA_VERSION
+            for chunk in ingested.chunks
+        )
+        assert repository.persisted is not None
+        assert repository.persisted.manifest.index_version == ingested.index_version
 
     asyncio.run(scenario())
 

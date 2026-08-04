@@ -9,6 +9,16 @@ from dataclasses import dataclass
 
 from chemextract.schemas import DocumentBlock, DocumentChunk, SourceType
 
+CHUNK_SCHEMA_VERSION = 2
+
+
+def chunks_use_current_schema(chunks: list[DocumentChunk]) -> bool:
+    """Return whether a persisted snapshot uses the current chunk contract."""
+
+    return bool(chunks) and all(
+        chunk.metadata.get("chunk_schema_version") == CHUNK_SCHEMA_VERSION for chunk in chunks
+    )
+
 
 def compute_index_version(chunks: list[DocumentChunk]) -> str:
     """Hash the complete normalized chunk snapshot for cache and index coherence."""
@@ -189,6 +199,7 @@ class DocumentChunker:
                         section=block.section,
                         block_ids=block_ids,
                         metadata={
+                            "chunk_schema_version": CHUNK_SCHEMA_VERSION,
                             "parser": block.parser,
                             "sequence": sequence,
                             "overlap_characters": self._config.text_overlap_characters,
@@ -248,6 +259,7 @@ class DocumentChunker:
                         table_id=table_id,
                         block_ids=block_ids,
                         metadata={
+                            "chunk_schema_version": CHUNK_SCHEMA_VERSION,
                             "parser": parser,
                             "sequence": sequence,
                             "row_start": min(row_indexes) if row_indexes else None,
@@ -301,6 +313,7 @@ class DocumentChunker:
                         content=content,
                         block_ids=block_ids,
                         metadata={
+                            "chunk_schema_version": CHUNK_SCHEMA_VERSION,
                             "parser": selected[0].parser,
                             "sequence": sequence,
                             "mean_ocr_confidence": (
