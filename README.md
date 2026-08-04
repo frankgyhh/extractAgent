@@ -1,17 +1,81 @@
-# Guerbet Catalyst Literature Information Extraction
+# ChemExtract Agent
+
+ChemExtract Agent 是一个面向化学论文 PDF 的对话式多模态 Agentic RAG 系统。用户通过自然语言定义抽取字段、筛选条件和证据要求，系统自动完成 PDF/OCR 解析、混合检索、字段抽取、证据校验、失败恢复与结构化结果导出。
 
 新 Agent 的 PDF 输入层说明见 [自适应 PDF 解析与 OCR](docs/PDF_INGESTION.md)。
 
 项目的代码分层、服务边界、质量门禁和部署完成标准见
 [工程规范与系统边界](docs/ENGINEERING_STANDARDS.md)。
 
-本项目是一个本地运行的科学文献 PDF 信息抽取系统，用于从 Guerbet 反应及相关催化文献的文本和表格中提取催化剂、反应条件与性能数据。
-
-> 当前仓库正在从固定字段抽取流水线演进为 **ChemExtract Agent——多模态化学文献 Agentic RAG 系统**。现有 `src` 流水线作为可回归的规则/SciBERT基线保留，新系统采用独立 `chemextract` 包逐步实现，避免破坏已有能力。
+> 当前 Agent 主系统位于 `chemextract/`，原有 `src/` 规则/SciBERT 流水线作为可回归基线保留，两套实现边界独立。
 
 - [目标架构与系统边界](docs/ARCHITECTURE.md)
 - [分阶段开发计划与验收标准](docs/DEVELOPMENT_PLAN.md)
 - [Pydantic字段、证据与任务协议](docs/SCHEMA_CONTRACTS.md)
+
+## 前端工作区
+
+![ChemExtract Agent 对话工作区](docs/images/chemextract-workspace.png)
+
+工作区采用三栏布局：左侧管理可恢复的历史会话，中间通过对话上传 PDF、定义任务和进行 Human-in-the-loop 确认，右侧展示 PDF/OCR、RAG、Agent 抽取和字段校验的实时执行状态。
+
+## 系统架构
+
+```mermaid
+flowchart LR
+    U["Vue 对话工作区"] --> A["FastAPI API"]
+    A --> M["MySQL 会话与业务数据"]
+    A --> Q["Redis 队列、缓存与 Checkpoint"]
+    Q --> W["独立 Worker"]
+    W --> P["自适应 PDF 解析 / PaddleOCR"]
+    P --> R["Chroma Dense + BM25 Hybrid RAG"]
+    R --> G["LangGraph + ReAct"]
+    G --> D["DeepSeek 任务理解与推理"]
+    G --> T["ChemExtract MCP Tools"]
+    T --> V["Pydantic 字段与证据校验"]
+    V --> M
+```
+
+FastAPI 只负责请求校验、会话管理、任务创建和结果查询；PDF、OCR、索引和 Agent 推理全部由 Redis 队列后的独立 Worker 执行，避免长任务阻塞 API 进程。
+
+## 技术框架
+
+| 模块 | 技术 | 在项目中的职责 |
+| --- | --- | --- |
+| 前端 | Vue 3、TypeScript、Vite | 多会话对话工作区、PDF 附件、计划确认、进度与证据展示 |
+| API | FastAPI、Pydantic | 版本化接口、输入校验、任务与会话边界 |
+| Agent | LangGraph、ReAct、LangChain | 有状态任务编排、工具循环、条件分支、重试与停止条件 |
+| 大模型 | DeepSeek | 理解自然语言目标、生成字段计划、选择工具并完成证据约束抽取 |
+| 工具协议 | MCP | 封装混合检索、页面上下文、OCR、单位规范化和证据校验工具 |
+| 文档处理 | pdfplumber、Camelot、PaddleOCR | 自适应处理数字型、扫描型和混合型化学论文 |
+| RAG | Chroma、Dense Retrieval、BM25 | 建立正文/表格索引并返回带页码、Chunk ID 的 Top-K 证据 |
+| 运行时 | Redis Streams | 异步任务队列、短期会话、检索缓存、锁和 Agent Checkpoint |
+| 持久化 | MySQL、Alembic | 会话历史、论文、任务、实验记录、字段和证据长期存储 |
+| 部署 | Docker Compose、Nginx | 本地多服务编排、前端托管和健康检查 |
+
+## Agent 项目结构
+
+```text
+chemextract/
+├── agent/            # LangGraph 状态图、ReAct 执行与校验闭环
+├── api/              # FastAPI 路由、请求协议和服务边界
+├── conversation/     # 意图识别、Skill 路由、长短期会话状态
+├── database/         # MySQL ORM、Repository 与持久化模型
+├── document/         # PDF 类型检测、原生解析、表格解析和 OCR
+├── exporters/        # JSON / Excel 结构化结果导出
+├── llm/              # DeepSeek 客户端与结构化输出边界
+├── mcp_server/       # ChemExtract MCP Server 与工具注册
+├── rag/              # Chunk、BM25、Chroma 与 Hybrid Retrieval
+├── runtime/          # Redis Stream、缓存、锁和 Checkpoint
+├── schemas/          # Pydantic 任务、字段、证据与 Agent State
+└── worker/           # 独立异步任务消费与完整处理流水线
+frontend/             # Vue 3 + TypeScript 对话工作区
+migrations/           # Alembic 数据库版本迁移
+tests/                # API、RAG、数据库、Redis、Agent 与前端测试
+docs/                 # 架构、部署、Schema、PDF/OCR 和 Worker 文档
+src/                  # 保留的规则/SciBERT 抽取基线
+compose.yaml          # MySQL、Redis、Chroma、MCP、API、Worker、前端编排
+```
 
 ## 对话式 Agent 界面
 
@@ -36,7 +100,7 @@ docker compose up --build -d
 浏览器访问 `http://127.0.0.1:5173`。FastAPI 接口文档位于
 `http://127.0.0.1:8000/docs`，对话入口为 `POST /api/v1/agent/messages`。
 
-## 新Agent开发环境
+## 新 Agent 开发环境
 
 新 `chemextract` 包使用uv管理的独立Python 3.11环境，不依赖旧Conda环境：
 
@@ -54,7 +118,7 @@ uv run python -m unittest discover -s tests -v
 - **Baseline**：关键词候选窗口与规则抽取；
 - **SciBERT**：在 baseline 基础上使用 SciBERT 语义相似度扩展候选窗口，再进行相同的字段抽取。
 
-表格部分结合 `pdfplumber` 与 Camelot。图片目前只记录元数据，不识别图片中的实验数值。
+旧版基线的表格部分结合 `pdfplumber` 与 Camelot；图片只记录元数据，不识别图片中的实验数值。新 Agent 的扫描页和图片文字识别由 PaddleOCR 路线负责。
 
 ## 输出字段
 
@@ -73,7 +137,7 @@ Conversion / %
 Selectivity / %
 ```
 
-## 项目结构
+## 旧版基线结构
 
 ```text
 src/                            核心抽取、链接、导出和评估代码
