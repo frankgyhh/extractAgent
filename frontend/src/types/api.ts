@@ -67,6 +67,7 @@ export interface TaskAcceptedResponse {
   task_id: string
   paper_id: string
   status: TaskStatus
+  attempt_count: number
   queue_message_id: string
   deduplicated: boolean
 }
@@ -75,6 +76,7 @@ export interface TaskStatusResponse {
   task_id: string
   paper_id: string
   status: TaskStatus
+  attempt_count: number
   stage: string
   percent: number
   message: string | null
@@ -184,9 +186,15 @@ export type ConversationIntent =
   | 'clarification'
   | 'confirmation'
   | 'cancellation'
+  | 'resume'
 
 export type ConversationStage =
-  'idle' | 'awaiting_confirmation' | 'running' | 'completed' | 'needs_review'
+  | 'idle'
+  | 'awaiting_confirmation'
+  | 'running'
+  | 'retryable_failed'
+  | 'completed'
+  | 'needs_review'
 
 export interface ExtractionRequestDraft {
   instruction: string

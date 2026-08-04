@@ -86,6 +86,7 @@ class ExtractionTaskRow(TimestampMixin, Base):
     filters_json: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list, nullable=False)
     plan_json: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     status: Mapped[str] = mapped_column(String(40), nullable=False)
+    attempt_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     current_field: Mapped[str | None] = mapped_column(String(64))
     index_version: Mapped[str | None] = mapped_column(String(80))
     tool_call_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
@@ -108,6 +109,7 @@ class ConversationSessionRow(TimestampMixin, Base):
         String(128), ForeignKey("extraction_tasks.task_id", ondelete="RESTRICT")
     )
     draft_json: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    confirmed_plan_json: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     summary: Mapped[str] = mapped_column(Text, default="", nullable=False)
 
 

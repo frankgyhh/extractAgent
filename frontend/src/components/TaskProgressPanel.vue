@@ -63,7 +63,13 @@ const currentIndex = computed(() => {
 
     <div v-if="plan" class="plan-preview">
       <div class="plan-preview-heading">
-        <span>CHECKPOINT · 等待确认</span>
+        <span>
+          {{
+            conversationStage === 'awaiting_confirmation'
+              ? 'CHECKPOINT · 等待确认'
+              : 'CHECKPOINT · 已确认计划'
+          }}
+        </span>
         <strong>{{ plan.uses_default_fields ? '默认字段方案' : '自定义字段方案' }}</strong>
       </div>
       <div class="plan-field-list">
@@ -73,7 +79,11 @@ const currentIndex = computed(() => {
       </div>
       <small>
         {{ plan.filters.length ? `${plan.filters.length} 个筛选条件` : '无筛选条件' }} ·
-        确认前不会启动 Worker
+        {{
+          conversationStage === 'awaiting_confirmation'
+            ? '确认前不会启动 Worker'
+            : '失败恢复时复用此计划'
+        }}
       </small>
     </div>
 

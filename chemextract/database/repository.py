@@ -239,6 +239,7 @@ class SqlAlchemyRepository:
                     requested_fields_json=[item.value for item in task.requested_fields],
                     filters_json=[item.model_dump(mode="json") for item in task.filters],
                     status=task.status.value,
+                    attempt_count=task.attempt_count,
                 )
             )
         return True
@@ -248,14 +249,36 @@ class SqlAlchemyRepository:
             row = await session.get(ExtractionTaskRow, task_id)
             if row is None:
                 return None
-            return ExtractionTask(
-                task_id=row.task_id,
-                paper_id=row.paper_id,
-                instruction=row.instruction,
-                status=TaskStatus(row.status),
-                requested_fields=[FieldName(value) for value in row.requested_fields_json],
-                filters=[TaskFilter.model_validate(value) for value in row.filters_json],
+            return _task_from_row(row)
+
+    async def prepare_task_retry(self, task_id: str) -> ExtractionTask:
+        """Atomically reset one failed task while preserving its original request."""
+
+        async with transactional_session(self._session_factory) as session:
+            row = await session.scalar(
+                select(ExtractionTaskRow)
+                .where(ExtractionTaskRow.task_id == task_id)
+                .with_for_update()
             )
+            if row is None:
+                raise PersistenceError(f"Task '{task_id}' is not registered")
+            status = TaskStatus(row.status)
+            if status == TaskStatus.FAILED:
+                row.status = TaskStatus.QUEUED.value
+                row.attempt_count += 1
+                row.plan_json = None
+                row.current_field = None
+                row.index_version = None
+                row.tool_call_count = 0
+                row.retrieval_round = 0
+                row.stop_reason = None
+                row.error = None
+                row.completed_at = None
+            elif status != TaskStatus.QUEUED or row.attempt_count == 0:
+                raise PersistenceConflictError(
+                    f"Task '{task_id}' cannot be retried from status '{status.value}'"
+                )
+            return _task_from_row(row)
 
     async def save_conversation_state(self, state: ConversationState) -> None:
         """Upsert the durable conversation projection without duplicating messages."""
@@ -267,6 +290,11 @@ class SqlAlchemyRepository:
                 "active_paper_id": state.active_paper_id,
                 "active_task_id": state.active_task_id,
                 "draft_json": state.draft.model_dump(mode="json") if state.draft else None,
+                "confirmed_plan_json": (
+                    state.last_confirmed_plan.model_dump(mode="json")
+                    if state.last_confirmed_plan
+                    else None
+                ),
                 "summary": state.summary,
                 "updated_at": state.updated_at,
             }
@@ -297,6 +325,11 @@ class SqlAlchemyRepository:
                 draft=(
                     ExtractionRequestDraft.model_validate(row.draft_json)
                     if row.draft_json is not None
+                    else None
+                ),
+                last_confirmed_plan=(
+                    ExtractionRequestDraft.model_validate(row.confirmed_plan_json)
+                    if row.confirmed_plan_json is not None
                     else None
                 ),
                 summary=row.summary,
@@ -545,6 +578,18 @@ def _task_identity(row: ExtractionTaskRow) -> dict[str, object]:
         "requested_fields": row.requested_fields_json,
         "filters": row.filters_json,
     }
+
+
+def _task_from_row(row: ExtractionTaskRow) -> ExtractionTask:
+    return ExtractionTask(
+        task_id=row.task_id,
+        paper_id=row.paper_id,
+        instruction=row.instruction,
+        status=TaskStatus(row.status),
+        attempt_count=row.attempt_count,
+        requested_fields=[FieldName(value) for value in row.requested_fields_json],
+        filters=[TaskFilter.model_validate(value) for value in row.filters_json],
+    )
 
 
 def _domain_task_identity(task: ExtractionTask) -> dict[str, object]:

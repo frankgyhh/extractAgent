@@ -96,6 +96,31 @@ class DocumentChunkerTests(unittest.TestCase):
         self.assertEqual(chunks[0].metadata["row_start"], 2)
         self.assertEqual(chunks[-1].metadata["row_end"], 6)
 
+    def test_table_without_header_is_chunked_as_data_rows(self) -> None:
+        blocks = [
+            make_block(
+                "row-1",
+                "Ru/C | 453 | 87.2",
+                SourceType.TABLE,
+                table_id="table-no-header",
+                row_index=1,
+            ),
+            make_block(
+                "row-2",
+                "Pd/C | 473 | 91.4",
+                SourceType.TABLE,
+                table_id="table-no-header",
+                row_index=2,
+            ),
+        ]
+
+        chunks = DocumentChunker().chunk(blocks)
+
+        self.assertEqual(len(chunks), 1)
+        self.assertIn("Ru/C | 453 | 87.2", chunks[0].content)
+        self.assertEqual(chunks[0].metadata["parser"], "test-parser")
+        self.assertEqual(chunks[0].metadata["header_block_ids"], "")
+
     def test_ocr_lines_follow_page_coordinates_and_keep_confidence(self) -> None:
         blocks = [
             make_block(

@@ -59,6 +59,16 @@ class FakeRepository:
     async def get_task(self, task_id: str) -> ExtractionTask | None:
         return self.tasks.get(task_id)
 
+    async def prepare_task_retry(self, task_id: str) -> ExtractionTask:
+        task = self.tasks[task_id]
+        if task.status != TaskStatus.FAILED:
+            raise PersistenceConflictError("task is not failed")
+        retried = task.model_copy(
+            update={"status": TaskStatus.QUEUED, "attempt_count": task.attempt_count + 1}
+        )
+        self.tasks[task_id] = retried
+        return retried
+
     async def get_experiment_records(self, task_id: str) -> list[ExperimentRecord]:
         return self.records.get(task_id, [])
 
@@ -84,6 +94,8 @@ class FakeRuntime:
         self.enqueued: list[ExtractionTask] = []
         self.progress: dict[str, TaskProgress] = {}
         self.conversations: dict[str, ConversationState] = {}
+        self.reenqueued: list[ExtractionTask] = []
+        self.deleted_checkpoints: list[str] = []
         self.available = True
 
     async def ping(self) -> None:
@@ -99,6 +111,17 @@ class FakeRuntime:
 
     async def get_progress(self, task_id: str) -> TaskProgress | None:
         return self.progress.get(task_id)
+
+    async def reenqueue(self, task: ExtractionTask) -> str:
+        self.reenqueued.append(task)
+        return f"retry-{len(self.reenqueued)}"
+
+    async def save_progress(self, progress: TaskProgress) -> None:
+        self.progress[progress.task_id] = progress
+
+    async def delete_checkpoint(self, task_id: str) -> bool:
+        self.deleted_checkpoints.append(task_id)
+        return True
 
     async def save_conversation_state(self, state: ConversationState) -> None:
         self.conversations[state.session_id] = state
@@ -318,6 +341,62 @@ class ApiTests(unittest.TestCase):
         self.assertTrue(recovered.json()["deduplicated"])
         self.assertEqual(len(self.repository.tasks), 1)
         self.assertEqual(len(self.runtime.enqueued), 1)
+
+    def test_failed_conversation_task_resumes_without_reupload_or_new_plan(self) -> None:
+        paper = self.upload_pdf()
+        session_id = "session-resume-failed"
+        planned = self.client.post(
+            "/api/v1/agent/messages",
+            json={
+                "session_id": session_id,
+                "message_id": "message-resume-plan",
+                "message": "提取催化剂、温度和产率，并返回原文证据",
+                "paper_id": paper["paper_id"],
+            },
+        )
+        self.assertEqual(planned.json()["stage"], "awaiting_confirmation")
+        confirmed = self.client.post(
+            "/api/v1/agent/messages",
+            json={
+                "session_id": session_id,
+                "message_id": "message-resume-confirm",
+                "message": "确认并开始抽取",
+            },
+        ).json()
+        task_id = confirmed["task"]["task_id"]
+        original = self.repository.tasks[task_id]
+        self.repository.tasks[task_id] = original.model_copy(update={"status": TaskStatus.FAILED})
+        self.runtime.progress[task_id] = TaskProgress(
+            task_id=task_id,
+            status=TaskStatus.FAILED,
+            stage="failed",
+            percent=100,
+            message="table chunking failed",
+        )
+
+        restored = self.client.get(f"/api/v1/agent/sessions/{session_id}")
+        resumed = self.client.post(
+            "/api/v1/agent/messages",
+            json={
+                "session_id": session_id,
+                "message_id": "message-resume-continue",
+                "message": "继续",
+            },
+        )
+
+        self.assertEqual(restored.json()["stage"], "retryable_failed")
+        self.assertEqual(restored.json()["plan"]["instruction"], original.instruction)
+        self.assertEqual(resumed.status_code, 200)
+        payload = resumed.json()
+        self.assertEqual(payload["intent"], "resume")
+        self.assertEqual(payload["skill"], "task_resume")
+        self.assertEqual(payload["stage"], "running")
+        self.assertEqual(payload["task"]["task_id"], task_id)
+        self.assertEqual(payload["task"]["attempt_count"], 1)
+        self.assertEqual(self.repository.tasks[task_id].instruction, original.instruction)
+        self.assertEqual(self.repository.tasks[task_id].requested_fields, original.requested_fields)
+        self.assertEqual(self.runtime.deleted_checkpoints, [task_id])
+        self.assertEqual([task.task_id for task in self.runtime.reenqueued], [task_id])
 
     def test_create_task_requires_known_paper_and_idempotency_key(self) -> None:
         payload = {"paper_id": "missing", "instruction": "Extract catalyst fields"}

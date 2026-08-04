@@ -46,3 +46,10 @@ def test_task_followups_route_to_evidence_and_export_skills() -> None:
     assert export.skill == "result_export"
     assert progress.intent == ConversationIntent.STATUS
     assert progress.skill == "task_status"
+
+
+def test_continue_routes_to_task_resume_when_a_task_exists() -> None:
+    decision = route_skill(message="继续", has_paper=True, has_task=True)
+
+    assert decision.intent == ConversationIntent.RESUME
+    assert decision.skill == "task_resume"

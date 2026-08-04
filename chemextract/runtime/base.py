@@ -16,6 +16,8 @@ class RuntimeStore(Protocol):
 
     async def enqueue(self, task: ExtractionTask) -> str: ...
 
+    async def reenqueue(self, task: ExtractionTask) -> str: ...
+
     async def read_new(
         self,
         *,

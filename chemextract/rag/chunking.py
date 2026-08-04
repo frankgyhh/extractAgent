@@ -214,6 +214,7 @@ class DocumentChunker:
             )
             header_blocks = ordered[:first_data_index]
             data_rows = ordered[first_data_index:]
+            parser = header_blocks[0].parser if header_blocks else ordered[0].parser
             row_groups = [
                 data_rows[index : index + self._config.table_rows_per_chunk]
                 for index in range(0, len(data_rows), self._config.table_rows_per_chunk)
@@ -245,7 +246,7 @@ class DocumentChunker:
                         table_id=table_id,
                         block_ids=block_ids,
                         metadata={
-                            "parser": header_blocks[0].parser,
+                            "parser": parser,
                             "sequence": sequence,
                             "row_start": min(row_indexes) if row_indexes else None,
                             "row_end": max(row_indexes) if row_indexes else None,

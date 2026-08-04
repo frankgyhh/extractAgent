@@ -205,6 +205,10 @@ def test_conversation_state_and_messages_are_durable() -> None:
                 instruction="提取催化剂和产率",
                 requested_fields=[FieldName.CATALYST, FieldName.YIELD],
             ),
+            last_confirmed_plan=ExtractionRequestDraft(
+                instruction="提取催化剂和产率",
+                requested_fields=[FieldName.CATALYST, FieldName.YIELD],
+            ),
         )
         user_turn = ConversationTurn(
             message_id="message-durable-0001",
@@ -230,11 +234,41 @@ def test_conversation_state_and_messages_are_durable() -> None:
         restored = await repository.get_conversation_state(state.session_id)
         assert restored is not None
         assert restored.draft == state.draft
+        assert restored.last_confirmed_plan == state.last_confirmed_plan
         assert restored.recent_messages == [user_turn, assistant_turn]
         assert await repository.list_conversation_messages(state.session_id) == [
             user_turn,
             assistant_turn,
         ]
+        await engine.dispose()
+
+    asyncio.run(scenario())
+
+
+def test_failed_task_can_be_atomically_prepared_for_retry() -> None:
+    async def scenario() -> None:
+        repository, engine = await repository_fixture()
+        await repository.register_paper_upload(upload())
+        await repository.create_task(task())
+        await repository.save_agent_state(
+            AgentState(
+                task=task(),
+                status=TaskStatus.FAILED,
+                error="document chunking failed",
+                stop_reason="unhandled_error",
+                tool_call_count=2,
+                retrieval_round=1,
+            )
+        )
+
+        retried = await repository.prepare_task_retry("task-1")
+        repeated = await repository.prepare_task_retry("task-1")
+
+        assert retried.status == TaskStatus.QUEUED
+        assert retried.attempt_count == 1
+        assert repeated == retried
+        assert retried.instruction == task().instruction
+        assert retried.requested_fields == task().requested_fields
         await engine.dispose()
 
     asyncio.run(scenario())

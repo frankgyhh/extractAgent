@@ -155,7 +155,9 @@ export function useAgentConversation(client: ChemExtractClient = apiClient, poll
         conversationStage.value =
           progress.value.status === 'completed' || progress.value.status === 'completed_with_review'
             ? 'completed'
-            : 'needs_review'
+            : progress.value.status === 'failed'
+              ? 'retryable_failed'
+              : 'needs_review'
         announceCompletion()
         return
       }
@@ -170,16 +172,19 @@ export function useAgentConversation(client: ChemExtractClient = apiClient, poll
     if (!task.value || !progress.value || announcedTaskId === task.value.task_id) return
     announcedTaskId = task.value.task_id
     const recordCount = results.value?.records.length ?? 0
+    const failed = progress.value.status === 'failed'
     const content =
       progress.value.status === 'completed' || progress.value.status === 'completed_with_review'
         ? `抽取任务已经完成，共生成 ${recordCount} 条实验记录。你可以继续追问字段证据，或导出 JSON / Excel。`
-        : `任务以 ${progress.value.status} 状态结束。你可以补充要求后让我重新执行。`
+        : failed
+          ? '任务执行失败，但原 PDF 和已确认的抽取计划仍然保留。修复问题后发送“继续”即可从安全节点重新执行。'
+          : `任务以 ${progress.value.status} 状态结束。你可以补充要求后让我重新执行。`
     messages.value.push({
       id: `completion-${task.value.task_id}`,
       role: 'assistant',
       skill: 'task_completion',
       content,
-      suggestions: ['转化率的证据在哪一页？', '导出 Excel'],
+      suggestions: failed ? ['继续', '查看失败原因'] : ['转化率的证据在哪一页？', '导出 Excel'],
     })
   }
 
@@ -261,6 +266,7 @@ export function useAgentConversation(client: ChemExtractClient = apiClient, poll
           task_id: snapshot.active_task_id,
           paper_id: snapshot.active_paper_id,
           status: 'queued',
+          attempt_count: 0,
           queue_message_id: 'restored-session',
           deduplicated: true,
         }

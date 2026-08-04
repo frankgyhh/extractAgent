@@ -35,6 +35,16 @@ redis.call('SET', KEYS[2], message_id, 'EX', ARGV[5])
 return message_id
 """
 
+_REENQUEUE_SCRIPT = """
+redis.call('DEL', KEYS[2])
+local message_id = redis.call(
+    'XADD', KEYS[1], 'MAXLEN', '~', ARGV[4], '*',
+    'task_id', ARGV[1], 'paper_id', ARGV[2], 'enqueued_at', ARGV[3]
+)
+redis.call('SET', KEYS[2], message_id, 'EX', ARGV[5])
+return message_id
+"""
+
 _REFRESH_LOCK_SCRIPT = """
 if redis.call('GET', KEYS[1]) == ARGV[1] then
     return redis.call('PEXPIRE', KEYS[1], ARGV[2])
@@ -168,6 +178,26 @@ class RedisRuntimeStore:
                 str(self._task_ttl_seconds),
             ),
             "enqueue task",
+        )
+        return _as_text(result)
+
+    async def reenqueue(self, task: ExtractionTask) -> str:
+        """Create a fresh stream delivery after an explicitly requested retry."""
+
+        marker_key = self._key("queued", task.task_id)
+        result = await self._call(
+            self._client.eval(
+                _REENQUEUE_SCRIPT,
+                2,
+                self.queue_key,
+                marker_key,
+                task.task_id,
+                task.paper_id,
+                datetime.now(UTC).isoformat(),
+                str(self._stream_maxlen),
+                str(self._task_ttl_seconds),
+            ),
+            "re-enqueue task",
         )
         return _as_text(result)
 

@@ -40,6 +40,7 @@ class TaskAcceptedResponse(StrictSchema):
     task_id: str
     paper_id: str
     status: TaskStatus
+    attempt_count: int = Field(default=0, ge=0)
     queue_message_id: str
     deduplicated: bool
 
@@ -48,6 +49,7 @@ class TaskStatusResponse(StrictSchema):
     task_id: str
     paper_id: str
     status: TaskStatus
+    attempt_count: int = Field(default=0, ge=0)
     stage: str
     percent: int = Field(ge=0, le=100)
     message: str | None = None

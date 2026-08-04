@@ -48,6 +48,7 @@ class ExtractionTask(StrictSchema):
     paper_id: str = Field(min_length=1)
     instruction: str = Field(min_length=1)
     status: TaskStatus = TaskStatus.QUEUED
+    attempt_count: int = Field(default=0, ge=0)
     requested_fields: list[FieldName] = Field(default_factory=list)
     filters: list[TaskFilter] = Field(default_factory=list)
 

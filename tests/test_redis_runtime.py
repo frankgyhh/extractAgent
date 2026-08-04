@@ -51,6 +51,9 @@ class FakeRedisClient:
         if "XADD" in script:
             stream_key, marker, task_id, paper_id, enqueued_at, _, ttl = keys_and_args
             del stream_key
+            if "redis.call('DEL', KEYS[2])" in script:
+                self.strings.pop(marker, None)
+                self.ttls.pop(marker, None)
             if marker in self.strings:
                 return self.strings[marker]
             message_id = f"{len(self.stream) + 1}-0"
@@ -230,6 +233,21 @@ def test_stream_queue_is_idempotent_and_supports_stale_claims() -> None:
         assert claimed == messages
         assert await store.acknowledge(first_id) is True
         assert await store.acknowledge(first_id) is False
+
+    asyncio.run(scenario())
+
+
+def test_explicit_retry_creates_a_fresh_stream_delivery() -> None:
+    async def scenario() -> None:
+        client = FakeRedisClient()
+        store = RedisRuntimeStore(client)
+
+        first_id = await store.enqueue(make_task())
+        retry_id = await store.reenqueue(make_task().model_copy(update={"attempt_count": 1}))
+
+        assert first_id != retry_id
+        assert len(client.stream) == 2
+        assert client.strings["chemextract:queued:task-1"] == retry_id
 
     asyncio.run(scenario())
 

@@ -38,6 +38,7 @@ from chemextract.conversation import (
 )
 from chemextract.core.errors import AgentExecutionError, ConfigurationError
 from chemextract.exporters import ExportFormat, export_paths
+from chemextract.runtime import TaskProgress
 from chemextract.schemas import FIELD_REGISTRY, ExtractionTask, FieldName, TaskStatus
 
 router = APIRouter()
@@ -198,6 +199,8 @@ async def send_agent_message(
             "active_task_id": current_task.task_id if current_task is not None else None,
         }
     )
+    if current_task is not None:
+        state = await _reconcile_conversation_task_state(services, state, current_task)
     analysis = await _analyze_conversation(services, payload.message, state)
     user_turn = ConversationTurn(
         message_id=payload.message_id,
@@ -209,6 +212,56 @@ async def send_agent_message(
     state = state.with_turn(user_turn)
     await _persist_conversation_state(services, state)
     await services.repository.append_conversation_message(user_turn)
+
+    if analysis.intent == ConversationIntent.RESUME:
+        if (
+            current_task is None
+            or state.stage != ConversationStage.RETRYABLE_FAILED
+            or current_task.status != TaskStatus.FAILED
+        ):
+            return await _finish_conversation_turn(
+                services,
+                payload,
+                state,
+                ConversationIntent.CLARIFICATION,
+                "resume_guard",
+                "当前任务不处于可恢复的失败状态，无需执行重试。",
+                suggestions=["查询当前任务进度"],
+            )
+        retried_task = await services.repository.prepare_task_retry(current_task.task_id)
+        await services.runtime.delete_checkpoint(retried_task.task_id)
+        await services.runtime.save_progress(
+            TaskProgress(
+                task_id=retried_task.task_id,
+                status=TaskStatus.QUEUED,
+                stage="retry_queued",
+                percent=0,
+                message=f"Retry attempt {retried_task.attempt_count} queued",
+            )
+        )
+        queue_message_id = await services.runtime.reenqueue(retried_task)
+        accepted = TaskAcceptedResponse(
+            task_id=retried_task.task_id,
+            paper_id=retried_task.paper_id,
+            status=retried_task.status,
+            attempt_count=retried_task.attempt_count,
+            queue_message_id=queue_message_id,
+            deduplicated=False,
+        )
+        state = state.model_copy(update={"stage": ConversationStage.RUNNING})
+        return await _finish_conversation_turn(
+            services,
+            payload,
+            state,
+            analysis.intent,
+            "task_resume",
+            (
+                "已恢复上次确认的抽取任务，将复用原 PDF、字段和筛选条件，"
+                "从安全的文档处理节点重新执行。"
+            ),
+            task=accepted,
+            suggestions=["当前任务进行到哪里了？"],
+        )
 
     if analysis.intent == ConversationIntent.CAPABILITIES:
         attachment_note = (
@@ -264,6 +317,7 @@ async def send_agent_message(
         )
         state = state.model_copy(
             update={
+                "last_confirmed_plan": state.draft,
                 "draft": None,
                 "stage": ConversationStage.RUNNING,
                 "active_task_id": accepted.task_id,
@@ -412,13 +466,17 @@ async def get_agent_session(session_id: str, request: Request) -> ConversationSe
     state = await _load_conversation_state(services, session_id, create=False)
     if state is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Conversation not found")
+    if state.active_task_id is not None:
+        active_task = await services.repository.get_task(state.active_task_id)
+        if active_task is not None:
+            state = await _reconcile_conversation_task_state(services, state, active_task)
     messages = await services.repository.list_conversation_messages(session_id)
     return ConversationSessionResponse(
         session_id=session_id,
         stage=state.stage,
         active_paper_id=state.active_paper_id,
         active_task_id=state.active_task_id,
-        plan=state.draft,
+        plan=state.draft or state.last_confirmed_plan,
         messages=messages,
     )
 
@@ -444,6 +502,7 @@ async def _accept_task(
         task_id=task_id,
         paper_id=task.paper_id,
         status=task.status,
+        attempt_count=task.attempt_count,
         queue_message_id=message_id,
         deduplicated=not created,
     )
@@ -470,6 +529,34 @@ async def _persist_conversation_state(services: ApiServices, state: Conversation
     await services.runtime.save_conversation_state(state)
 
 
+async def _reconcile_conversation_task_state(
+    services: ApiServices,
+    state: ConversationState,
+    task: ExtractionTask,
+) -> ConversationState:
+    """Project durable task failure into resumable conversation memory."""
+
+    if task.status != TaskStatus.FAILED:
+        return state
+    confirmed_plan = state.last_confirmed_plan or ExtractionRequestDraft(
+        instruction=task.instruction,
+        requested_fields=task.requested_fields or list(DEFAULT_EXTRACTION_FIELDS),
+        filters=task.filters,
+        uses_default_fields=not task.requested_fields,
+    )
+    reconciled = state.model_copy(
+        update={
+            "stage": ConversationStage.RETRYABLE_FAILED,
+            "active_paper_id": task.paper_id,
+            "active_task_id": task.task_id,
+            "last_confirmed_plan": confirmed_plan,
+        }
+    )
+    if reconciled != state:
+        await _persist_conversation_state(services, reconciled)
+    return reconciled
+
+
 async def _analyze_conversation(
     services: ApiServices,
     message: str,
@@ -480,7 +567,16 @@ async def _analyze_conversation(
         safe_fallback.intent == ConversationIntent.CAPABILITIES
         and any(term in message.casefold() for term in ("字段", "参数", "能做什么", "支持什么"))
     )
-    if explicit_capability_question or services.conversation_interpreter is None:
+    deterministic_control_intents = {
+        ConversationIntent.RESUME,
+        ConversationIntent.CONFIRMATION,
+        ConversationIntent.CANCELLATION,
+    }
+    if (
+        safe_fallback.intent in deterministic_control_intents
+        or explicit_capability_question
+        or services.conversation_interpreter is None
+    ):
         return safe_fallback
     try:
         return await asyncio.to_thread(
@@ -554,7 +650,7 @@ async def _finish_conversation_turn(
         reply=reply,
         task=task,
         stage=state.stage,
-        plan=state.draft,
+        plan=state.draft or state.last_confirmed_plan,
         suggestions=suggestions or [],
     )
 
@@ -571,6 +667,7 @@ async def get_task_status(task_id: str, request: Request) -> TaskStatusResponse:
             task_id=task.task_id,
             paper_id=task.paper_id,
             status=progress.status,
+            attempt_count=task.attempt_count,
             stage=progress.stage,
             percent=progress.percent,
             message=progress.message,
@@ -580,6 +677,7 @@ async def get_task_status(task_id: str, request: Request) -> TaskStatusResponse:
         task_id=task.task_id,
         paper_id=task.paper_id,
         status=task.status,
+        attempt_count=task.attempt_count,
         stage=task.status.value,
         percent=percent,
     )

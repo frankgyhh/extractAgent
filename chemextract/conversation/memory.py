@@ -21,6 +21,7 @@ class ConversationStage(StrEnum):
     IDLE = "idle"
     AWAITING_CONFIRMATION = "awaiting_confirmation"
     RUNNING = "running"
+    RETRYABLE_FAILED = "retryable_failed"
     COMPLETED = "completed"
     NEEDS_REVIEW = "needs_review"
 
@@ -71,6 +72,7 @@ class ConversationState(StrictSchema):
     active_paper_id: str | None = Field(default=None, max_length=128)
     active_task_id: str | None = Field(default=None, max_length=128)
     draft: ExtractionRequestDraft | None = None
+    last_confirmed_plan: ExtractionRequestDraft | None = None
     summary: str = Field(default="", max_length=8000)
     recent_messages: list[ConversationTurn] = Field(default_factory=list, max_length=20)
     updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))

@@ -21,6 +21,7 @@ class ConversationIntent(StrEnum):
     CLARIFICATION = "clarification"
     CONFIRMATION = "confirmation"
     CANCELLATION = "cancellation"
+    RESUME = "resume"
 
 
 class SkillDecision(StrictSchema):
@@ -46,6 +47,7 @@ _STATUS_TERMS = ("进度", "状态", "到哪", "完成了吗", "还要多久", "
 _EXTRACTION_TERMS = ("抽取", "提取", "识别", "筛选", "查找", "找出", "extract")
 _CONFIRMATION_TERMS = ("确认", "开始执行", "开始抽取", "按这个抽取", "没问题", "就这样")
 _CANCELLATION_TERMS = ("取消", "停止", "不要抽取", "放弃")
+_RESUME_TERMS = ("继续", "重试", "恢复", "重新执行", "再试一次", "retry", "resume")
 
 
 def route_skill(
@@ -58,6 +60,8 @@ def route_skill(
     """Select one bounded skill without allowing free-form tool execution."""
 
     normalized = message.casefold().strip()
+    if has_task and not awaiting_confirmation and any(term in normalized for term in _RESUME_TERMS):
+        return SkillDecision(intent=ConversationIntent.RESUME, skill="task_resume")
     if awaiting_confirmation and any(term in normalized for term in _CANCELLATION_TERMS):
         return SkillDecision(intent=ConversationIntent.CANCELLATION, skill="plan_cancellation")
     if awaiting_confirmation and any(term in normalized for term in _CONFIRMATION_TERMS):
